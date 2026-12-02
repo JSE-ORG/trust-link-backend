@@ -40,6 +40,7 @@ const COVERAGE_SUMMARY = path.resolve(
 const DEFAULT_MIN_LINES = 95;
 const DEFAULT_MIN_BRANCHES = 82;
 const DEFAULT_MIN_FUNCTIONS = 90;
+const DEFAULT_MIN_STATEMENTS = 90;
 
 const MIN_LINES = Number(
   process.env.COVERAGE_MIN_LINES ?? DEFAULT_MIN_LINES,
@@ -50,11 +51,15 @@ const MIN_BRANCHES = Number(
 const MIN_FUNCTIONS = Number(
   process.env.COVERAGE_MIN_FUNCTIONS ?? DEFAULT_MIN_FUNCTIONS,
 );
+const MIN_STATEMENTS = Number(
+  process.env.COVERAGE_MIN_STATEMENTS ?? DEFAULT_MIN_STATEMENTS,
+);
 
 const envChecks = [
   { name: 'COVERAGE_MIN_LINES', value: MIN_LINES },
   { name: 'COVERAGE_MIN_BRANCHES', value: MIN_BRANCHES },
   { name: 'COVERAGE_MIN_FUNCTIONS', value: MIN_FUNCTIONS },
+  { name: 'COVERAGE_MIN_STATEMENTS', value: MIN_STATEMENTS },
 ];
 
 for (const check of envChecks) {
@@ -79,21 +84,37 @@ const metrics = [
   { key: 'lines', label: 'Lines', min: MIN_LINES, env: 'COVERAGE_MIN_LINES' },
   { key: 'branches', label: 'Branches', min: MIN_BRANCHES, env: 'COVERAGE_MIN_BRANCHES' },
   { key: 'functions', label: 'Functions', min: MIN_FUNCTIONS, env: 'COVERAGE_MIN_FUNCTIONS' },
+  { key: 'statements', label: 'Statements', min: MIN_STATEMENTS, env: 'COVERAGE_MIN_STATEMENTS' },
 ];
 
 let hasFailure = false;
+const summaryTableRows = [];
 
 for (const m of metrics) {
   const pct = total[m.key] && typeof total[m.key].pct === 'number' ? total[m.key].pct : 0;
   console.log(`${m.label} coverage: ${pct}% (required ${m.min}%)`);
 
-  if (pct < m.min) {
+  const passed = pct >= m.min;
+  summaryTableRows.push(`| ${m.label} | ${pct}% | ${m.min}% | ${passed ? '✅' : '❌'} |`);
+
+  if (!passed) {
     const diff = (m.min - pct).toFixed(2);
     console.error(
       `Coverage threshold not met for ${m.label}. Measured ${pct}% which fell ${diff} points below the required floor of ${m.min}%. Override with ${m.env}.`,
     );
     hasFailure = true;
   }
+}
+
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const markdown = [
+    '### 📊 Coverage Summary',
+    '| Metric | Measured | Required | Status |',
+    '| :--- | :---: | :---: | :---: |',
+    ...summaryTableRows,
+    '',
+  ].join('\n');
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
 }
 
 if (hasFailure) {
