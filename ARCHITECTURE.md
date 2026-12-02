@@ -8,6 +8,54 @@ Trust-Link Backend is a NestJS application that manages escrow transactions on t
 
 ## High-Level Architecture
 
+```mermaid
+graph TD
+    subgraph Clients
+        Web[Web / Mobile Clients]
+    end
+
+    subgraph External_Systems
+        Horizon[Stellar Horizon]
+        Carriers[Logistics Providers]
+        S3[AWS S3 - Evidence Storage]
+    end
+
+    subgraph NestJS_Backend
+        API[API Layer Controllers]
+        
+        subgraph Feature_Modules
+            Escrow[Escrow Module]
+            Vendor[Vendor Module]
+            Dispute[Dispute Module]
+            Admin[Admin Module]
+            Webhooks[Stellar Webhooks]
+        end
+
+        subgraph Background_Workers
+            Poll[Tracking Poll Worker]
+            Release[Auto-Release Worker]
+            Poller[Soroban Poller Service]
+        end
+
+        subgraph Shared_Infrastructure
+            Prisma[Prisma / Postgres]
+            StellarSDK[Stellar SDK]
+            Notify[Notifications Service]
+            Tracing[Tracing / Metrics]
+        end
+    end
+
+    Web --> API
+    API --> Feature_Modules
+    Feature_Modules --> Shared_Infrastructure
+    Shared_Infrastructure --> External_Systems
+    Webhooks --> Horizon
+    Poll --> Carriers
+    Poll --> StellarSDK
+    Release --> StellarSDK
+    Poller --> Horizon
+```
+
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                          External Clients                                │
@@ -118,6 +166,82 @@ AppModule
     ├── EscrowModule
     ├── DisputeModule
     └── StellarModule
+```
+
+---
+
+## Core Flows
+
+### 1. Create to Funded
+Shows how a vendor creates an escrow and the buyer funds it on the Stellar network.
+
+```mermaid
+sequenceDiagram
+    participant B as Buyer
+    participant V as Vendor
+    participant API as Backend API
+    participant DB as Database (Prisma)
+    participant SC as Soroban Contract
+    participant H as Stellar Horizon
+
+    V->>API: POST /escrow (Create)
+    API->>DB: Save Escrow Record (INIT)
+    API-->>V: Return paymentUrl
+    B->>H: Submit Payment Transaction
+    H->>SC: Update Contract State (FUNDED)
+    H-->>API: Webhook: EscrowFunded (via Stellar-Webhook)
+    API->>DB: Update Escrow status (FUNDED)
+    API->>B: Notify: Escrow Funded
+```
+
+### 2. Ship to Delivered to Released
+The lifecycle from shipping to automatic release after delivery verification.
+
+```mermaid
+sequenceDiagram
+    participant V as Vendor
+    participant API as Backend API
+    participant SC as Soroban Contract
+    participant W as Tracking Worker
+    participant C as Carrier API
+    participant R as Auto-Release Worker
+    participant DB as Database (Prisma)
+
+    V->>API: PATCH /escrow/:id/ship
+    API->>SC: Call ship(tracking_id)
+    API->>DB: Update status (SHIPPED)
+    loop Every 10 mins
+        W->>DB: Fetch SHIPPED escrows
+        W->>C: Check tracking status
+        C-->>W: Status: DELIVERED
+        W->>SC: Call record_delivery()
+        W->>DB: Update status (DELIVERED)
+    end
+    loop Every 5 mins
+        R->>DB: Fetch DELIVERED (older than 48h)
+        R->>SC: Call release()
+        SC-->>R: Success
+        R->>DB: Update status (RELEASED)
+    end
+```
+
+### 3. Dispute Resolution
+How a buyer raises a dispute and how an admin resolves it.
+
+```mermaid
+sequenceDiagram
+    participant B as Buyer
+    participant API as Backend API
+    participant SC as Soroban Contract
+    participant A as Admin
+    participant DB as Database (Prisma)
+
+    B->>API: POST /escrow/:id/dispute
+    API->>SC: Call dispute()
+    API->>DB: Update status (DISPUTED)
+    A->>API: POST /admin/dispute/:id/resolve
+    API->>SC: Call resolve_dispute(RELEASE | REFUND)
+    API->>DB: Update status (RELEASED or REFUNDED)
 ```
 
 ---
