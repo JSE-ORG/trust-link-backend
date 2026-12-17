@@ -36,8 +36,10 @@ RUN addgroup -g 1001 -S nodejs && \
 # Copy package files
 COPY package*.json ./
 
-# Install only production dependencies
-RUN npm ci --omit=dev && npm cache clean --force
+# Install only production dependencies, then remove npm: the app runs with
+# plain node, and the npm bundled in the base image carries its own CVEs.
+RUN npm ci --omit=dev && npm cache clean --force && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 # Copy built application and prisma files
 COPY --from=builder --chown=nestjs:nodejs /app/dist ./dist
