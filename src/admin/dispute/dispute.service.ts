@@ -1,9 +1,11 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { buildPaginatedEnvelope } from '../../common/pagination/pagination.helper';
 import {
   DisputeRecord,
@@ -54,6 +56,12 @@ export class DisputeService {
    */
   async getDisputes(query: {
     status?: string;
+    vendorAddress?: string;
+    buyerAddress?: string;
+    reason?: string;
+    from?: string;
+    to?: string;
+    sort?: 'asc' | 'desc';
     page?: number;
     limit?: number;
   }): Promise<{
@@ -68,18 +76,61 @@ export class DisputeService {
     const limit = Math.min(100, Math.max(1, query.limit ?? 20));
     const skip = (page - 1) * limit;
 
-    const where = query.status
-      ? { status: query.status as DisputeState }
-      : undefined;
+    const fromDate = query.from ? new Date(query.from) : undefined;
+    const isDateOnlyTo = Boolean(
+      query.to && /^\d{4}-\d{2}-\d{2}$/.test(query.to),
+    );
+    const toExclusive =
+      query.to && isDateOnlyTo
+        ? new Date(
+            new Date(`${query.to}T00:00:00.000Z`).getTime() + 86_400_000,
+          )
+        : undefined;
+    const toInclusive =
+      query.to && !isDateOnlyTo ? new Date(query.to) : undefined;
+
+    const rangeEnd = toExclusive
+      ? new Date(toExclusive.getTime() - 1)
+      : toInclusive;
+    if (fromDate && rangeEnd && fromDate > rangeEnd) {
+      throw new BadRequestException(
+        'Invalid date range: "from" must not be after "to".',
+      );
+    }
+
+    const where: Prisma.DisputeWhereInput = {};
+    if (query.status) {
+      where.status = query.status as DisputeState;
+    }
+    if (query.reason) {
+      where.reason = query.reason;
+    }
+    if (query.vendorAddress || query.buyerAddress) {
+      where.escrow = {
+        ...(query.vendorAddress ? { vendorAddress: query.vendorAddress } : {}),
+        ...(query.buyerAddress ? { buyerAddress: query.buyerAddress } : {}),
+      };
+    }
+    if (fromDate || toExclusive || toInclusive) {
+      where.createdAt = {
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toExclusive ? { lt: toExclusive } : {}),
+        ...(toInclusive ? { lte: toInclusive } : {}),
+      };
+    }
+
+    const hasFilters = Object.keys(where).length > 0;
+    const effectiveWhere = hasFilters ? where : undefined;
+    const sortDirection: 'asc' | 'desc' = query.sort ?? 'desc';
 
     const [data, total] = await Promise.all([
       this.disputeRepository.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
+        where: effectiveWhere,
+        orderBy: { createdAt: sortDirection },
         skip,
         take: limit,
       }),
-      this.disputeRepository.count(where),
+      this.disputeRepository.count(effectiveWhere),
     ]);
     return buildPaginatedEnvelope(data, total, page, limit);
   }

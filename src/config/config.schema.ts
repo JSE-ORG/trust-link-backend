@@ -298,6 +298,11 @@ export const configValidationSchema = Joi.object({
     .default('info'),
   REDIS_URL: Joi.string().uri().optional(),
   ESCROW_CACHE_TTL_SECONDS: Joi.number().integer().min(1).max(60).default(60),
+  ANALYTICS_CACHE_TTL_SECONDS: Joi.number()
+    .integer()
+    .min(1)
+    .max(3600)
+    .default(60),
   DB_POOL_CONNECTION_LIMIT: Joi.number().integer().min(1).default(10),
   DB_POOL_TIMEOUT_MS: Joi.number().integer().min(0).default(10000),
   REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(30000),

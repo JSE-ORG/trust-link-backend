@@ -348,6 +348,23 @@ export class EscrowRepository {
   }
 
   /**
+   * Persists the last delay/exception tracking status for which the vendor was
+   * notified, or clears it to null when the shipment leaves those states
+   * (issue #1292).
+   */
+  async updateLastNotifiedTrackingStatus(
+    id: string,
+    status: string | null,
+  ): Promise<EscrowRecord> {
+    const result = await this.prisma.escrow.update({
+      where: { id },
+      data: { lastNotifiedTrackingStatus: status },
+    });
+    await this.invalidate(id);
+    return toEscrowRecord(result);
+  }
+
+  /**
    * Resolves a Soroban contract escrow id (`u64`) to the backend escrow's UUID.
    *
    * The contract mints its own identifier from an on-chain counter and the

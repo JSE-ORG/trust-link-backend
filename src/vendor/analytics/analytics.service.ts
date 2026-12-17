@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { CacheService } from '../../cache/cache.service';
+import { ConfigService } from '../../config/config.service';
 import { Prisma } from '@prisma/client';
 import { AnalyticsRepository } from './analytics.repository';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor.constants';
@@ -44,7 +46,15 @@ function decimalToNumber(value: Prisma.Decimal): number {
 
 @Injectable()
 export class AnalyticsService {
-  constructor(private readonly repository: AnalyticsRepository) {}
+  constructor(
+    private readonly repository: AnalyticsRepository,
+    @Optional() private readonly cache?: CacheService,
+    @Optional() private readonly config?: ConfigService,
+  ) {}
+
+  private get cacheTtlSeconds(): number {
+    return this.config?.get<number>('ANALYTICS_CACHE_TTL_SECONDS') ?? 60;
+  }
 
   /**
    * Retrieves transaction volume data for a vendor.
@@ -59,6 +69,12 @@ export class AnalyticsService {
     interval: 'day' | 'week' | 'month' = 'day',
     range?: { from: string; to: string },
   ): Promise<ChartDataResponse> {
+    const cacheKey = `analytics:chart:${vendorAddress}:${days}:${timezone}:${interval}:${range?.from ?? ''}:${range?.to ?? ''}`;
+    const cached = await this.cache?.get<ChartDataResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     let startDateKey: string;
     let endDateKey: string;
     let startDate: Date;
@@ -136,7 +152,7 @@ export class AnalyticsService {
     const averageDaily =
       sortedData.length > 0 ? totalVolume / sortedData.length : 0;
 
-    return {
+    const response: ChartDataResponse = {
       data: sortedData,
       period: {
         startDate: startDateKey,
@@ -148,6 +164,8 @@ export class AnalyticsService {
         averageDaily,
       },
     };
+    await this.cache?.set(cacheKey, response, this.cacheTtlSeconds);
+    return response;
   }
 
   /**
@@ -274,6 +292,12 @@ export class AnalyticsService {
     vendorAddress: string,
     range?: { from?: string; to?: string },
   ): Promise<AnalyticsStatsResponse> {
+    const cacheKey = `analytics:stats:${vendorAddress}:${range?.from ?? ''}:${range?.to ?? ''}`;
+    const cached = await this.cache?.get<AnalyticsStatsResponse>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const createdAtRange: { gte?: Date; lte?: Date; lt?: Date } | undefined =
       range
         ? {
@@ -387,11 +411,13 @@ export class AnalyticsService {
       },
     };
 
-    return {
+    const response: AnalyticsStatsResponse = {
       stats,
       channels,
       lastUpdated: new Date().toISOString(),
     };
+    await this.cache?.set(cacheKey, response, this.cacheTtlSeconds);
+    return response;
   }
 
   private addCalendarDays(dateKey: string, days: number): string {

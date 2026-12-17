@@ -6,6 +6,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { LogisticsService, TrackingDetails } from './logistics.service';
+import { TerminalAfricaLogisticsService } from './terminal-africa/terminal-africa-logistics.service';
 
 /**
  * Default carrier used when an escrow has no `carrier` stored (pre-existing
@@ -14,34 +15,60 @@ import { LogisticsService, TrackingDetails } from './logistics.service';
  */
 export const DEFAULT_CARRIER = 'GIGL';
 
+/** Carrier identifier for Terminal Africa shipments. */
+export const TERMINAL_AFRICA_CARRIER = 'TERMINAL_AFRICA';
+
+/** Registered carrier keys accepted by shipment endpoints. */
+export const SUPPORTED_CARRIERS = [
+  DEFAULT_CARRIER,
+  TERMINAL_AFRICA_CARRIER,
+] as const;
+
+export type SupportedCarrier = (typeof SUPPORTED_CARRIERS)[number];
+
+/** Minimal provider interface required by the registry. */
+export type LogisticsProvider = Pick<
+  LogisticsService,
+  'getStatus' | 'getTrackingDetails'
+>;
+
+/**
+ * Terminal Africa shipment IDs follow `SH-<id>` (e.g. `SH-123456789`) or
+ * `SH<digits>` (e.g. `SH1`). Requiring either a hyphen or a digit immediately
+ * after `SH` avoids false positives on generic prefixes such as `SHIP-001`.
+ */
+const TERMINAL_AFRICA_TRACKING_ID_PATTERN =
+  /^SH(?:-[A-Za-z0-9_-]+|\d+[A-Za-z0-9_-]*)$/i;
+
 /**
  * Registry that routes tracking calls to the correct logistics provider based
- * on an escrow's `carrier` column (issue #1146).
- *
- * Today only GIGL is registered. A second provider plugs in by being injected
- * here and registered under its carrier name in {@link onModuleInit}. The
- * {@link resolve} method falls back to {@link DEFAULT_CARRIER} when the stored
- * carrier is null or unknown, so pre-existing rows (null carrier) are handled
- * by GIGL.
+ * on an escrow's `carrier` column (issues #1146, #1291).
  */
 @Injectable()
 export class LogisticsProviderRegistry implements OnModuleInit {
   private readonly logger = new Logger(LogisticsProviderRegistry.name);
-  private readonly providers = new Map<string, LogisticsService>();
+  private readonly providers = new Map<string, LogisticsProvider>();
 
   constructor(
     @Optional()
     @Inject(LogisticsService)
     private readonly giglService?: LogisticsService,
+    @Optional()
+    @Inject(TerminalAfricaLogisticsService)
+    private readonly terminalAfricaService?: TerminalAfricaLogisticsService,
   ) {}
 
   /**
-   * Registers default logistics carrier during module initialization.
+   * Registers built-in logistics carriers during module initialization.
    */
   onModuleInit(): void {
     if (this.giglService) {
       this.register(DEFAULT_CARRIER, this.giglService);
-    } else {
+    }
+    if (this.terminalAfricaService) {
+      this.register(TERMINAL_AFRICA_CARRIER, this.terminalAfricaService);
+    }
+    if (this.providers.size === 0) {
       this.logger.warn('No logistics provider is registered.');
     }
   }
@@ -51,37 +78,46 @@ export class LogisticsProviderRegistry implements OnModuleInit {
    * initialisation for built-in providers and may be called at runtime for
    * dynamically added ones.
    */
-  register(carrier: string, service: LogisticsService): void {
+  register(carrier: string, service: LogisticsProvider): void {
     this.providers.set(carrier, service);
   }
 
   /**
    * Detects the carrier from the tracking ID format.
    *
-   * Only GIGL is registered today, so every tracking ID resolves to GIGL.
-   * When a second provider is added, its detection pattern is added here —
-   * for example a regex that matches that provider's tracking-number format.
-   * The default fallback is always {@link DEFAULT_CARRIER}.
+   * Recognises Terminal Africa shipment IDs (`SH-...` / `SH<digits>`) and
+   * falls back to {@link DEFAULT_CARRIER} for everything else.
    *
    * @param trackingId Carrier shipment or tracking ID.
    * @returns Detected carrier identifier string.
    */
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  detectCarrier(trackingId: string): string {
+  detectCarrier(trackingId: string): SupportedCarrier {
+    const trimmed = trackingId.trim();
+    if (TERMINAL_AFRICA_TRACKING_ID_PATTERN.test(trimmed)) {
+      return TERMINAL_AFRICA_CARRIER;
+    }
     return DEFAULT_CARRIER;
   }
 
   /**
-   * Resolves the provider for a carrier, falling back to the default carrier
-   * when the stored carrier is null or not in the registry.
+   * Resolves the provider for a carrier.
+   *
+   * Stored rows with no carrier (`null` / `undefined`) silently use
+   * {@link DEFAULT_CARRIER}. An unknown non-empty carrier logs a warning
+   * before falling back to {@link DEFAULT_CARRIER}.
    */
-  resolve(carrier: string | null | undefined): LogisticsService {
-    const key = carrier ?? DEFAULT_CARRIER;
-    return (
-      this.providers.get(key) ??
-      this.providers.get(DEFAULT_CARRIER) ??
-      this.giglService!
+  resolve(carrier: string | null | undefined): LogisticsProvider {
+    if (carrier === null || carrier === undefined) {
+      return this.providers.get(DEFAULT_CARRIER) ?? this.giglService!;
+    }
+    const provider = this.providers.get(carrier);
+    if (provider) {
+      return provider;
+    }
+    this.logger.warn(
+      `Unknown logistics carrier "${carrier}", falling back to ${DEFAULT_CARRIER}.`,
     );
+    return this.providers.get(DEFAULT_CARRIER) ?? this.giglService!;
   }
 
   /** Delegates `getStatus` to the provider registered for `carrier`. */

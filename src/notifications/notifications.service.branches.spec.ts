@@ -300,3 +300,73 @@ describe('NotificationsService.extractResponseCode', () => {
     expect(extract('error')).toBeNull();
   });
 });
+
+describe('NotificationsService — delay and exception opt-outs (issue #1292)', () => {
+  function makeServiceWithPrefs(prefs: {
+    notifyOnDelay: boolean;
+    notifyOnException: boolean;
+  }) {
+    const repo = makeNotificationRepo();
+    const vendorProfiles = {
+      findByAddress: jest.fn().mockResolvedValue({
+        address: 'VENDOR',
+        email: 'vendor@example.com',
+        phone: '+15550001111',
+      }),
+      findNotificationPreferences: jest.fn().mockResolvedValue({
+        notificationChannels: ['EMAIL', 'SMS'],
+        notifyOnDelivery: true,
+        ...prefs,
+      }),
+    };
+    const svc = new NotificationsService(
+      repo,
+      undefined,
+      vendorProfiles as never,
+    );
+    const dispatchEmail = jest
+      .spyOn(svc as unknown as Priv, 'dispatchEmail')
+      .mockResolvedValue(undefined);
+    const dispatchSms = jest
+      .spyOn(svc as unknown as Priv, 'dispatchSms')
+      .mockResolvedValue(undefined);
+    return { svc, dispatchEmail, dispatchSms };
+  }
+
+  it('sends nothing on notifyShipmentDelay when notifyOnDelay is false', async () => {
+    const { svc, dispatchEmail, dispatchSms } = makeServiceWithPrefs({
+      notifyOnDelay: false,
+      notifyOnException: true,
+    });
+
+    await svc.notifyShipmentDelay(makeEscrow());
+
+    expect(dispatchEmail).not.toHaveBeenCalled();
+    expect(dispatchSms).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing on notifyShipmentException when notifyOnException is false', async () => {
+    const { svc, dispatchEmail, dispatchSms } = makeServiceWithPrefs({
+      notifyOnDelay: true,
+      notifyOnException: false,
+    });
+
+    await svc.notifyShipmentException(makeEscrow());
+
+    expect(dispatchEmail).not.toHaveBeenCalled();
+    expect(dispatchSms).not.toHaveBeenCalled();
+  });
+
+  it('dispatches when notifyOnDelay and notifyOnException are enabled', async () => {
+    const { svc, dispatchEmail, dispatchSms } = makeServiceWithPrefs({
+      notifyOnDelay: true,
+      notifyOnException: true,
+    });
+
+    await svc.notifyShipmentDelay(makeEscrow());
+    await svc.notifyShipmentException(makeEscrow());
+
+    expect(dispatchEmail).toHaveBeenCalledTimes(2);
+    expect(dispatchSms).toHaveBeenCalledTimes(2);
+  });
+});

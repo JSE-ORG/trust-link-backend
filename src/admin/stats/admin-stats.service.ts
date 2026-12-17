@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { CacheService } from '../../cache/cache.service';
+import { ConfigService } from '../../config/config.service';
 import { DisputeStatusEnum } from '../../common/enums/escrow-state.enum';
 import { AdminStatsRepository } from './admin-stats.repository';
 import { AdminStatsDto } from './dto/admin-stats.dto';
@@ -12,7 +14,15 @@ const OPEN_DISPUTE_STATUSES: readonly string[] = [
 
 @Injectable()
 export class AdminStatsService {
-  constructor(private readonly stats: AdminStatsRepository) {}
+  constructor(
+    private readonly stats: AdminStatsRepository,
+    @Optional() private readonly cache?: CacheService,
+    @Optional() private readonly config?: ConfigService,
+  ) {}
+
+  private get cacheTtlSeconds(): number {
+    return this.config?.get<number>('ANALYTICS_CACHE_TTL_SECONDS') ?? 60;
+  }
 
   /**
    * Aggregates escrow, volume, participant, and dispute totals for admins.
@@ -21,6 +31,12 @@ export class AdminStatsService {
    * this composes them into the dashboard's response shape.
    */
   async getStats(): Promise<AdminStatsDto> {
+    const cacheKey = 'admin:stats';
+    const cached = await this.cache?.get<AdminStatsDto>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const [totals, totalDisputes, openDisputes] = await Promise.all([
       this.stats.collectTotals(),
       this.stats.countDisputes(),
@@ -40,7 +56,7 @@ export class AdminStatsService {
       escrowsByState[group.state] = group._count;
     }
 
-    return {
+    const result: AdminStatsDto = {
       totalEscrows,
       totalVolume,
       volumeByCurrency: totals.volumeByCurrency,
@@ -51,6 +67,8 @@ export class AdminStatsService {
       openDisputes,
       averageEscrowAmount,
     };
+    await this.cache?.set(cacheKey, result, this.cacheTtlSeconds);
+    return result;
   }
 
   /**
@@ -60,6 +78,11 @@ export class AdminStatsService {
    */
   async getChart(days: number = 30): Promise<AdminStatsChartBucketDto[]> {
     const clampedDays = Math.min(365, Math.max(1, Math.floor(days || 30)));
+    const cacheKey = `admin:stats:chart:${clampedDays}`;
+    const cached = await this.cache?.get<AdminStatsChartBucketDto[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
     const now = new Date();
     const endYear = now.getUTCFullYear();
     const endMonth = now.getUTCMonth();
@@ -112,6 +135,7 @@ export class AdminStatsService {
       current.setUTCDate(current.getUTCDate() + 1);
     }
 
+    await this.cache?.set(cacheKey, buckets, this.cacheTtlSeconds);
     return buckets;
   }
 
