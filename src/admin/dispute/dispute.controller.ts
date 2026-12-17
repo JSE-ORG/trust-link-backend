@@ -6,8 +6,10 @@ import {
   ParseUUIDPipe,
   Patch,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -39,6 +41,14 @@ export class DisputeController {
     private readonly auditLogService: AuditLogService,
   ) {}
 
+  /**
+   * Lists all disputes across all escrows with pagination.
+   *
+   * @param query Query filters and pagination parameters.
+   * @returns Paginated list of disputes.
+   * @throws UnauthorizedException if authentication token is missing or invalid.
+   * @throws ForbiddenException if caller is not an admin.
+   */
   @ApiOperation({ summary: 'List all disputes (admin only)' })
   @ApiResponse({
     status: 200,
@@ -47,12 +57,25 @@ export class DisputeController {
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('disputes')
   async getDisputes(@Query() query: AdminDisputesQueryDto) {
     return this.disputeService.getDisputes(query);
   }
 
+  /**
+   * Resolves an open dispute by releasing funds to vendor or refunding buyer.
+   *
+   * @param id Unique identifier of the disputed escrow.
+   * @param dto Resolution payload (RELEASE or REFUND).
+   * @param admin Authenticated admin user performing the resolution.
+   * @returns Updated escrow record reflecting resolution.
+   * @throws BadRequestException if resolution value is invalid.
+   * @throws NotFoundException if escrow is not found.
+   * @throws UnauthorizedException if authentication token is missing or invalid.
+   * @throws ForbiddenException if caller is not an admin.
+   */
   @ApiOperation({
     summary: 'Resolve a dispute by releasing or refunding the escrow',
   })
@@ -65,6 +88,7 @@ export class DisputeController {
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Admin access required.' })
   @ApiResponse({ status: 404, description: 'Escrow not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Patch('dispute/:id/resolve')
   async resolve(
@@ -83,6 +107,47 @@ export class DisputeController {
     return result;
   }
 
+  /**
+   * Exports admin audit log entries matching filters as a CSV download.
+   *
+   * @param query Filtering parameters for audit log export.
+   * @param res Express response object for setting download headers.
+   * @returns CSV formatted audit log string.
+   * @throws UnauthorizedException if authentication token is missing or invalid.
+   * @throws ForbiddenException if caller is not an admin.
+   */
+  @ApiOperation({ summary: 'Export admin audit log as CSV' })
+  @ApiResponse({
+    status: 200,
+    description: 'CSV export of admin audit log returned.',
+    content: { 'text/csv': {} },
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
+  @Get('audit-log/export')
+  async exportAuditLog(
+    @Query() query: AdminAuditLogQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const csv = await this.auditLogService.exportCsv(query);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="audit-log.csv"',
+    );
+    return csv;
+  }
+
+  /**
+   * Retrieves paginated admin audit log records matching filters.
+   *
+   * @param query Filtering and pagination parameters for audit log.
+   * @returns Paginated audit log records envelope.
+   * @throws UnauthorizedException if authentication token is missing or invalid.
+   * @throws ForbiddenException if caller is not an admin.
+   */
   @ApiOperation({ summary: 'Get admin audit log entries' })
   @ApiResponse({
     status: 200,
@@ -91,6 +156,7 @@ export class DisputeController {
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('audit-log')
   async getAuditLog(@Query() query: AdminAuditLogQueryDto) {

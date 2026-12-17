@@ -3,7 +3,6 @@ import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { ConfigService } from '../../config/config.service';
 import { StandardErrorResponse } from '../dto/error-response.dto';
-import { SentryExceptionCaptured } from '@sentry/nestjs';
 
 interface HttpExceptionResponseBody {
   message?: string | string[];
@@ -15,13 +14,18 @@ interface PrismaLikeError {
   message?: string;
 }
 
+interface BodyParserError {
+  status: number;
+  type: string;
+  message?: string;
+}
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name);
 
   constructor(private readonly configService: ConfigService) {}
 
-  @SentryExceptionCaptured()
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -63,6 +67,20 @@ export class GlobalExceptionFilter implements ExceptionFilter {
               ? exceptionResponse
               : undefined,
         }),
+      };
+    }
+
+    if (this.isBodyParserError(exception)) {
+      return {
+        statusCode: exception.status,
+        message:
+          typeof exception.message === 'string'
+            ? exception.message
+            : 'Invalid request body',
+        error: exception.status === 413 ? 'Payload Too Large' : 'Bad Request',
+        timestamp,
+        path,
+        requestId,
       };
     }
 
@@ -162,10 +180,27 @@ export class GlobalExceptionFilter implements ExceptionFilter {
   }
 
   private isValidationError(exception: unknown): boolean {
+    return exception instanceof Error && exception.name === 'ValidationError';
+  }
+
+  private isBodyParserError(exception: unknown): exception is BodyParserError {
+    if (
+      typeof exception !== 'object' ||
+      exception === null ||
+      !('status' in exception) ||
+      !('type' in exception)
+    ) {
+      return false;
+    }
+
+    const { status, type } = exception;
     return (
-      exception instanceof Error &&
-      (exception.name === 'ValidationError' ||
-        exception.message.includes('validation'))
+      typeof status === 'number' &&
+      Number.isInteger(status) &&
+      status >= 400 &&
+      status < 500 &&
+      typeof type === 'string' &&
+      (type.startsWith('entity.') || type.startsWith('request.'))
     );
   }
 

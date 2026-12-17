@@ -1,7 +1,8 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { createHmac } from 'crypto';
 import request from 'supertest';
+import { createGlobalPipes } from '../../src/common/pipes/global-pipes';
 import { AppModule } from '../../src/app.module';
 import { ConfigService } from '../../src/config/config.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
@@ -13,6 +14,8 @@ type DisputesResponseBody = {
   data: Array<{ status: string }>;
   page: number;
   limit: number;
+  totalPages: number;
+  hasNextPage: boolean;
 };
 
 describe('GET /admin/disputes filters integration (issue #53)', () => {
@@ -28,9 +31,7 @@ describe('GET /admin/disputes filters integration (issue #53)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
     prisma = app.get(PrismaService);
     configService = app.get(ConfigService);
@@ -169,6 +170,8 @@ describe('GET /admin/disputes filters integration (issue #53)', () => {
     expect(body.data).toHaveLength(3);
     expect(body.page).toBe(1);
     expect(body.limit).toBe(20);
+    expect(body.totalPages).toBe(1);
+    expect(body.hasNextPage).toBe(false);
   });
 
   it('filters disputes by status', async () => {
@@ -196,6 +199,8 @@ describe('GET /admin/disputes filters integration (issue #53)', () => {
     expect(body.total).toBe(3);
     expect(body.page).toBe(1);
     expect(body.limit).toBe(2);
+    expect(body.totalPages).toBe(2);
+    expect(body.hasNextPage).toBe(true);
   });
 
   it.each([

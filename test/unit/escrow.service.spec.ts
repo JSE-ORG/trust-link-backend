@@ -3,10 +3,12 @@ import {
   ForbiddenException,
   NotFoundException,
   ConflictException,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 import { TracingService } from '../../src/tracing/tracing.service';
 import { createTracingMock } from './tracing-mock';
-import { Test } from '@nestjs/testing';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import { EscrowRecord } from '../../src/prisma/prisma.service';
 import { EscrowRepository } from '../../src/escrow/escrow.repository';
@@ -14,6 +16,7 @@ import { EscrowService } from '../../src/escrow/escrow.service';
 import { S3PresignService } from '../../src/common/services/s3-presign.service';
 import { ContractService } from '../../src/stellar/contract.service';
 import { LogisticsService } from '../../src/logistics/logistics.service';
+import { LogisticsProviderRegistry } from '../../src/logistics/logistics-provider.registry';
 import { CacheService } from '../../src/cache/cache.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { ConfigService } from '../../src/config/config.service';
@@ -35,6 +38,7 @@ describe('EscrowService.handleShipment (issue #16)', () => {
     vendorAddress: 'vendor-address',
     state: 'FUNDED',
     trackingId: null,
+    carrier: null,
     shippedAt: null,
     deliveredAt: null,
     deliveryRecordedAt: null,
@@ -55,6 +59,7 @@ describe('EscrowService.handleShipment (issue #16)', () => {
     notifications = {
       notifyFunded: jest.fn(),
       notifyShipped: jest.fn(),
+      notifyCancelled: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<NotificationsService>;
     configService = {
       get: jest.fn((key: string) =>
@@ -82,6 +87,7 @@ describe('EscrowService.handleShipment (issue #16)', () => {
       ...fundedEscrow,
       state: 'SHIPPED' as const,
       trackingId: 'TRK-123',
+      carrier: null,
     };
     repository.findById.mockResolvedValue(fundedEscrow);
     repository.markShipped.mockResolvedValue(shipped);
@@ -91,7 +97,11 @@ describe('EscrowService.handleShipment (issue #16)', () => {
       service.handleShipment('escrow-1', 'vendor-address', 'TRK-123'),
     ).resolves.toEqual(shipped);
 
-    expect(repository.markShipped).toHaveBeenCalledWith('escrow-1', 'TRK-123');
+    expect(repository.markShipped).toHaveBeenCalledWith(
+      'escrow-1',
+      'TRK-123',
+      null,
+    );
     expect(notifications.notifyShipped).toHaveBeenCalledWith(shipped);
   });
 
@@ -210,6 +220,24 @@ describe('EscrowService.handleShipment (issue #16)', () => {
     expect(repository.create).not.toHaveBeenCalled();
   });
 
+  // issue #934
+  it('throws BadRequestException when the vendor is also the buyer', async () => {
+    const createDto = {
+      itemName: 'Leather bag',
+      itemRef: 'bag-123',
+      amount: 125,
+      currency: 'USDC',
+      buyerAddress: 'vendor-address',
+    };
+    repository.findByVendorAndItem.mockResolvedValue(null);
+
+    await expect(
+      service.createEscrow(createDto, 'vendor-address'),
+    ).rejects.toThrow(BadRequestException);
+    expect(repository.findByVendorAndItem).not.toHaveBeenCalled();
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
   // Additional tests for cancellation, updateBuyerContact, and viewer projection
   describe('additional EscrowService behaviors (issue #409)', () => {
     it('cancelEscrow allows buyer, vendor, admin and rejects strangers', async () => {
@@ -311,6 +339,25 @@ describe('EscrowService.handleShipment (issue #16)', () => {
       ).rejects.toThrow(ConflictException);
     });
 
+    it('updateBuyerContact throws ServiceUnavailableException when encryption is not configured', async () => {
+      const originalKey = process.env.CONTACT_ENCRYPTION_KEY;
+      delete process.env.CONTACT_ENCRYPTION_KEY;
+      try {
+        const escrow = { ...fundedEscrow, state: 'FUNDED' } as EscrowRecord;
+        repository.findById.mockResolvedValue(escrow);
+
+        await expect(
+          service.updateBuyerContact(escrow.id, { email: 'x@x.com' }),
+        ).rejects.toThrow(ServiceUnavailableException);
+      } finally {
+        if (originalKey !== undefined) {
+          process.env.CONTACT_ENCRYPTION_KEY = originalKey;
+        } else {
+          delete process.env.CONTACT_ENCRYPTION_KEY;
+        }
+      }
+    });
+
     it('getEscrowForViewer sets isBuyer and isVendor flags and omits viewer when no caller', async () => {
       const escrow = {
         ...fundedEscrow,
@@ -383,6 +430,7 @@ describe('EscrowService: tracking, idempotency, evidence upload, and vendor list
     vendorAddress: 'vendor-1',
     state: 'SHIPPED',
     trackingId: 'TRK-1',
+    carrier: null,
     shippedAt: new Date('2026-01-02T00:00:00.000Z'),
     deliveredAt: null,
     deliveryRecordedAt: null,
@@ -421,6 +469,7 @@ describe('EscrowService: tracking, idempotency, evidence upload, and vendor list
         { provide: S3PresignService, useValue: s3Presign },
         { provide: ContractService, useValue: {} },
         { provide: LogisticsService, useValue: logistics },
+        LogisticsProviderRegistry,
         { provide: CacheService, useValue: cache },
         { provide: PrismaService, useValue: undefined },
         { provide: TracingService, useValue: createTracingMock().service },
@@ -436,6 +485,7 @@ describe('EscrowService: tracking, idempotency, evidence upload, and vendor list
       repository.findById.mockResolvedValue({
         ...shippedEscrow,
         trackingId: null,
+        carrier: null,
       });
 
       await expect(service.getTracking(shippedEscrow.id)).rejects.toThrow(
@@ -524,21 +574,20 @@ describe('EscrowService: tracking, idempotency, evidence upload, and vendor list
       buyerAddress: 'buyer-1',
     };
 
-    it('returns the cached result on a repeat call with the same idempotency key', async () => {
-      const cached = { ...shippedEscrow, paymentUrl: 'https://x/pay' };
-      cache.get.mockResolvedValue(cached);
-
-      const result = await service.createIdempotent(
-        'idem-key-1',
-        createDto,
-        'vendor-1',
+    /** Backs the cache mock with a Map so set() results are read back. */
+    function useInMemoryCache(): Map<string, unknown> {
+      const store = new Map<string, unknown>();
+      cache.get.mockImplementation((key: string) =>
+        Promise.resolve(store.get(key) ?? null),
       );
+      cache.set.mockImplementation((key: string, value: unknown) => {
+        store.set(key, value);
+        return Promise.resolve();
+      });
+      return store;
+    }
 
-      expect(result).toEqual(cached);
-      expect(repository.create).not.toHaveBeenCalled();
-    });
-
-    it('creates and caches the escrow on a first call for the idempotency key', async () => {
+    it('creates and caches the escrow with a request hash on a first call', async () => {
       cache.get.mockResolvedValue(null);
       repository.findByVendorAndItem.mockResolvedValue(null);
       repository.create.mockResolvedValue(shippedEscrow);
@@ -552,9 +601,74 @@ describe('EscrowService: tracking, idempotency, evidence upload, and vendor list
       expect(result).toMatchObject({ id: shippedEscrow.id });
       expect(cache.set).toHaveBeenCalledWith(
         'idempotency:vendor-1:idem-key-2',
-        expect.objectContaining({ id: shippedEscrow.id }),
+        {
+          requestHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+          result: expect.objectContaining({ id: shippedEscrow.id }),
+        },
         86400,
       );
+    });
+
+    // issue #932
+    it('returns the cached escrow for the same key and the same body', async () => {
+      useInMemoryCache();
+      repository.findByVendorAndItem.mockResolvedValue(null);
+      repository.create.mockResolvedValue(shippedEscrow);
+
+      const first = await service.createIdempotent(
+        'idem-key-1',
+        createDto,
+        'vendor-1',
+      );
+      // Same fields in a different key order must hash the same.
+      const reordered = {
+        buyerAddress: createDto.buyerAddress,
+        currency: createDto.currency,
+        amount: createDto.amount,
+        itemRef: createDto.itemRef,
+        itemName: createDto.itemName,
+      };
+      const second = await service.createIdempotent(
+        'idem-key-1',
+        reordered,
+        'vendor-1',
+      );
+
+      expect(second).toEqual(first);
+      expect(repository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects the same key with a different body with 422', async () => {
+      useInMemoryCache();
+      repository.findByVendorAndItem.mockResolvedValue(null);
+      repository.create.mockResolvedValue(shippedEscrow);
+
+      await service.createIdempotent('idem-key-3', createDto, 'vendor-1');
+
+      const attempt = service.createIdempotent(
+        'idem-key-3',
+        { ...createDto, itemRef: 'cam-2' },
+        'vendor-1',
+      );
+      await expect(attempt).rejects.toThrow(UnprocessableEntityException);
+      await expect(attempt).rejects.toMatchObject({ status: 422 });
+      expect(repository.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('scopes the key per vendor, so another vendor may reuse it', async () => {
+      useInMemoryCache();
+      repository.findByVendorAndItem.mockResolvedValue(null);
+      repository.create.mockResolvedValue(shippedEscrow);
+
+      await service.createIdempotent('idem-key-4', createDto, 'vendor-1');
+      await expect(
+        service.createIdempotent(
+          'idem-key-4',
+          { ...createDto, itemRef: 'cam-2' },
+          'vendor-2',
+        ),
+      ).resolves.toMatchObject({ id: shippedEscrow.id });
+      expect(repository.create).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -637,12 +751,15 @@ describe('EscrowService: tracking, idempotency, evidence upload, and vendor list
         'desc',
         1,
         20,
+        expect.any(Object),
       );
       expect(result).toEqual({
         data: [expect.objectContaining({ id: shippedEscrow.id, amount: 250 })],
         total: 1,
         page: 1,
         limit: 20,
+        totalPages: 1,
+        hasNextPage: false,
       });
     });
 
@@ -664,6 +781,33 @@ describe('EscrowService: tracking, idempotency, evidence upload, and vendor list
         'asc',
         3,
         5,
+        expect.any(Object),
+      );
+    });
+
+    it('passes the date, buyer and text filters to the repository', async () => {
+      repository.findVendorEscrows.mockResolvedValue({ data: [], total: 0 });
+
+      await service.findVendorEscrows('vendor-1', {
+        from: '2026-01-01',
+        to: '2026-01-31',
+        buyerAddress: 'buyer-1',
+        q: 'cam',
+      });
+
+      expect(repository.findVendorEscrows).toHaveBeenCalledWith(
+        'vendor-1',
+        undefined,
+        'date',
+        'desc',
+        1,
+        20,
+        {
+          from: '2026-01-01',
+          to: '2026-01-31',
+          buyerAddress: 'buyer-1',
+          q: 'cam',
+        },
       );
     });
   });

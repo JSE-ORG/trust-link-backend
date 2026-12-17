@@ -4,6 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { buildPaginatedEnvelope } from '../../common/pagination/pagination.helper';
 import {
   DisputeRecord,
   DisputeState,
@@ -45,6 +46,12 @@ export class DisputeService {
     return address;
   }
 
+  /**
+   * Retrieves a paginated list of disputes matching optional status criteria.
+   *
+   * @param query Pagination and filtering parameters.
+   * @returns Paginated disputes envelope.
+   */
   async getDisputes(query: {
     status?: string;
     page?: number;
@@ -54,6 +61,8 @@ export class DisputeService {
     total: number;
     page: number;
     limit: number;
+    totalPages: number;
+    hasNextPage: boolean;
   }> {
     const page = Math.max(1, query.page ?? 1);
     const limit = Math.min(100, Math.max(1, query.limit ?? 20));
@@ -72,7 +81,7 @@ export class DisputeService {
       }),
       this.disputeRepository.count(where),
     ]);
-    return { data, total, page, limit };
+    return buildPaginatedEnvelope(data, total, page, limit);
   }
 
   /** Resolves a dispute by submitting the contract action and finalizing escrow state. */

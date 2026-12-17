@@ -9,6 +9,7 @@ import {
   VendorTrackingSettings as PrismaVendorTrackingSettings,
 } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { ConfigService } from '../config/config.service';
 
 export type EscrowState =
   | 'CREATED'
@@ -21,7 +22,15 @@ export type EscrowState =
   | 'REFUNDED'
   | 'CANCELLED';
 export type NotificationType =
-  'FUNDED' | 'SHIPPED' | 'DELIVERED' | 'DISPUTED' | 'COMPLETED' | 'REFUNDED';
+  | 'FUNDED'
+  | 'SHIPPED'
+  | 'DELIVERED'
+  | 'DISPUTED'
+  | 'COMPLETED'
+  | 'REFUNDED'
+  | 'CANCELLED'
+  | 'DELAYED'
+  | 'EXCEPTION';
 export type DisputeState =
   'OPEN' | 'UNDER_REVIEW' | 'RESOLVED' | 'CANCELLED' | 'ABANDONED';
 
@@ -42,6 +51,9 @@ export interface EscrowRecord {
   vendorAddress: string;
   state: EscrowState;
   trackingId: string | null;
+  /// Logistics carrier (e.g. "GIGL"); null means the default carrier.
+  carrier: string | null;
+  trackingCheckedAt?: Date | null;
   shippedAt?: Date | null;
   deliveredAt: Date | null;
   deliveryRecordedAt: Date | null;
@@ -49,6 +61,9 @@ export interface EscrowRecord {
   autoReleaseTxHash: string | null;
   disputeId: string | null;
   cancelledAt?: Date | null;
+  fundedAt?: Date | null;
+  disputedAt?: Date | null;
+  completedAt?: Date | null;
   buyerContactEmail?: string | null;
   buyerContactPhone?: string | null;
   createdAt: Date;
@@ -211,19 +226,23 @@ export class PrismaService extends PrismaClient {
   readonly effectiveDatabaseUrl?: string;
   private readonly logger = new Logger('PrismaService');
 
-  constructor(@Optional() readonly databaseUrl?: string) {
+  constructor(
+    @Optional() readonly databaseUrl?: string,
+    @Optional() private readonly configService?: ConfigService,
+  ) {
     const baseUrl =
       databaseUrl ||
       process.env.DATABASE_URL ||
       'postgresql://postgres:postgres@localhost:5432/trustlink_test';
 
+    const queryTimeoutMs =
+      configService?.get<number>('QUERY_TIMEOUT_MS') ??
+      parseInt(process.env.QUERY_TIMEOUT_MS ?? '30000', 10);
+
     let effectiveUrl: string;
     try {
       const url = new URL(baseUrl);
-      url.searchParams.set(
-        'statement_timeout',
-        process.env.QUERY_TIMEOUT_MS ?? '30000',
-      );
+      url.searchParams.set('statement_timeout', String(queryTimeoutMs));
       url.searchParams.set('connect_timeout', '10');
       effectiveUrl = url.toString();
     } catch {
@@ -235,12 +254,14 @@ export class PrismaService extends PrismaClient {
     this.effectiveDatabaseUrl = effectiveUrl;
   }
 
+  /**
+   * Connects to PostgreSQL and configures slow query logging on initialization.
+   */
   async onModuleInit(): Promise<void> {
     await this.$connect();
-    const slowQueryThresholdMs = parseInt(
-      process.env.SLOW_QUERY_THRESHOLD_MS ?? '500',
-      10,
-    );
+    const slowQueryThresholdMs =
+      this.configService?.get<number>('SLOW_QUERY_THRESHOLD_MS') ??
+      parseInt(process.env.SLOW_QUERY_THRESHOLD_MS ?? '500', 10);
     // The base PrismaClient type does not carry the query-event log config
     // through the subclass, so narrow $on to the query-event signature here.
     // Prisma v7 exposes the client through a Proxy whose get trap returns
@@ -256,6 +277,9 @@ export class PrismaService extends PrismaClient {
     });
   }
 
+  /**
+   * Disconnects database connection pool on application shutdown.
+   */
   async onModuleDestroy(): Promise<void> {
     await this.$disconnect();
   }

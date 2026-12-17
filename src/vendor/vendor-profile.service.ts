@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   VendorProfileRecord,
@@ -13,13 +14,18 @@ import { UpdateVendorProfileDto } from './dto/update-vendor-profile.dto';
 import { UpdateNotificationPreferencesDto } from './dto/update-notification-preferences.dto';
 import { NotificationPreferencesResponseDto } from './dto/notification-preferences-response.dto';
 import { VendorProfileRepository } from './vendor-profile.repository';
+import { NotificationRepository } from '../notifications/notification.repository';
+import { VendorNotificationsQueryDto } from './dto/vendor-notifications-query.dto';
 import { TracingService } from '../tracing/tracing.service';
+import { VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION } from './vendor-profile.constants';
 
 @Injectable()
 export class VendorProfileService {
   constructor(
     private readonly repository: VendorProfileRepository,
     private readonly tracing: TracingService,
+    @Optional()
+    private readonly notificationRepo?: NotificationRepository,
   ) {}
 
   /**
@@ -60,6 +66,12 @@ export class VendorProfileService {
     return this.traced('profile.create', address, async () => {
       const existing = await this.repository.findByAddress(address);
       if (existing) {
+        const isPlaceholder =
+          existing.description === VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION ||
+          (existing.businessName === address && existing.description === null);
+        if (isPlaceholder) {
+          return this.repository.upsert(address, dto);
+        }
         throw new ConflictException('Vendor profile already exists');
       }
       return this.repository.create(address, dto);
@@ -95,6 +107,12 @@ export class VendorProfileService {
       const profile = await this.repository.findByAddress(address);
       if (!profile) {
         throw new NotFoundException('Vendor profile not found');
+      }
+      if (profile.description === VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION) {
+        return {
+          ...profile,
+          description: null,
+        };
       }
       return profile;
     });
@@ -178,6 +196,22 @@ export class VendorProfileService {
   ): Promise<NotificationPreferencesResponseDto> {
     return this.traced('profile.notify_prefs.get', address, () =>
       this.repository.findNotificationPreferences(address),
+    );
+  }
+
+  /**
+   * Returns a paginated history of notifications sent for the vendor's escrows.
+   * Field allowlist is enforced: recipientAddress, message, and lastError are never returned.
+   */
+  async getNotificationHistory(
+    address: string,
+    query?: VendorNotificationsQueryDto,
+  ) {
+    if (!this.notificationRepo) {
+      throw new Error('NotificationRepository is not configured');
+    }
+    return this.traced('notifications.history', address, () =>
+      this.notificationRepo!.findVendorHistory(address, query),
     );
   }
 }

@@ -29,10 +29,9 @@ import {
   OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { TracingService } from '../tracing/tracing.service';
 import * as crypto from 'crypto';
 import type { ConnectionOptions } from 'bullmq';
-
+import { TracingService } from '../tracing/tracing.service';
 import { NotificationRepository } from './notification.repository';
 import { ConfigService } from '../config/config.service';
 import {
@@ -177,6 +176,11 @@ export class NotificationRetryQueueService
     return this.tracing.withSpan(name, { attributes }, fn);
   }
 
+  /**
+   * Enqueues a notification job for asynchronous delivery and retries.
+   *
+   * @param job Notification retry job payload.
+   */
   async enqueue(job: NotificationRetryJobData): Promise<void> {
     return this.traced(
       'notification.retry.enqueue',
@@ -184,7 +188,7 @@ export class NotificationRetryQueueService
         'trustlink.notification.type': job.type,
         'trustlink.notification.channel': job.channel,
         'trustlink.notification.request_id': job.requestId ?? 'generated',
-        'trustlink.notification.queued': this.bullQueue !== undefined,
+        'trustlink.notification.queued': this.bullQueue !== null,
         'trustlink.notification.max_attempts': this.options.backoff.attempts,
       },
       () => this.enqueueInternal(job),
@@ -334,6 +338,9 @@ export class NotificationRetryQueueService
     });
   }
 
+  /**
+   * Initializes BullMQ queues and workers or falls back to in-process retry.
+   */
   async onModuleInit(): Promise<void> {
     const url = this.configService?.get<string>('REDIS_URL');
     if (!url) {
@@ -434,6 +441,9 @@ export class NotificationRetryQueueService
     }
   }
 
+  /**
+   * Closes BullMQ queues and workers on module destruction.
+   */
   async onModuleDestroy(): Promise<void> {
     await Promise.all([
       this.bullWorker?.close(),

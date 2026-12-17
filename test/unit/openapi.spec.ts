@@ -24,9 +24,20 @@ describe('setupOpenApiUi', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  it('serves /api/docs outside production', () => {
+  it('serves /api/docs outside production with persistAuthorization, filter, and displayRequestDuration enabled', () => {
     setupOpenApiUi(app, document, false);
-    expect(SwaggerModule.setup).toHaveBeenCalledWith('api/docs', app, document);
+    expect(SwaggerModule.setup).toHaveBeenCalledWith(
+      'api/docs',
+      app,
+      document,
+      expect.objectContaining({
+        swaggerOptions: expect.objectContaining({
+          persistAuthorization: true,
+          filter: true,
+          displayRequestDuration: true,
+        }),
+      }),
+    );
   });
 
   it('does not register /api/docs in production', () => {
@@ -52,8 +63,42 @@ describe('createOpenApiDocument', () => {
       expect.objectContaining({
         info: expect.objectContaining({
           title: 'TrustLink API',
-          version: '1.0',
+          version: '1.1.0',
         }),
+        tags: expect.arrayContaining([
+          expect.objectContaining({
+            name: 'Admin',
+            description: expect.any(String),
+          }),
+          expect.objectContaining({
+            name: 'Auth',
+            description: expect.any(String),
+          }),
+          expect.objectContaining({
+            name: 'Buyer',
+            description: expect.any(String),
+          }),
+          expect.objectContaining({
+            name: 'Escrow',
+            description: expect.any(String),
+          }),
+          expect.objectContaining({
+            name: 'Health',
+            description: expect.any(String),
+          }),
+          expect.objectContaining({
+            name: 'Stress Test',
+            description: expect.any(String),
+          }),
+          expect.objectContaining({
+            name: 'Vendor',
+            description: expect.any(String),
+          }),
+          expect.objectContaining({
+            name: 'Webhooks',
+            description: expect.any(String),
+          }),
+        ]),
       }),
       expect.objectContaining({
         extraModels: expect.arrayContaining([expect.any(Function)]),

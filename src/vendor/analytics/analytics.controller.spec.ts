@@ -2,8 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UnauthorizedException } from '@nestjs/common';
 import { AnalyticsController } from './analytics.controller';
 import { AnalyticsService } from './analytics.service';
+import { VendorAccountDetailsRepository } from '../vendor-account-details.repository';
 import type { AuthUser } from '../../auth/auth-user';
 import type { AnalyticsStatsResponse } from './analytics-stats.dto';
+import { ChartQueryDto } from './chart-query.dto';
 
 type AnalyticsServiceMock = jest.Mocked<
   Pick<AnalyticsService, 'getTransactionStats' | 'getDailyVolumeChart'>
@@ -41,7 +43,7 @@ describe('AnalyticsController', () => {
 
     it('getDailyVolumeChart throws UnauthorizedException, not a 500', async () => {
       await expect(
-        controller.getDailyVolumeChart(undefined, undefined, undefined),
+        controller.getDailyVolumeChart(undefined, undefined),
       ).rejects.toThrow(UnauthorizedException);
       expect(service.getDailyVolumeChart).not.toHaveBeenCalled();
     });
@@ -61,6 +63,8 @@ describe('AnalyticsController', () => {
           disputeRate: 0,
           averageTransactionValue: 0,
           cancelledTransactions: 0,
+          averageHoursToShip: null,
+          averageHoursToDeliver: null,
         },
         channels: {
           email: { notificationsEnabled: false },
@@ -72,8 +76,19 @@ describe('AnalyticsController', () => {
 
       const result = await controller.getTransactionStats(mockUser);
 
-      expect(service.getTransactionStats).toHaveBeenCalledWith('GVENDOR123');
+      expect(service.getTransactionStats).toHaveBeenCalledWith(
+        'GVENDOR123',
+        undefined,
+      );
       expect(result).toBe(statsResponse);
+
+      const range = { from: '2026-10-01', to: '2026-10-31' };
+      await controller.getTransactionStats(mockUser, range);
+
+      expect(service.getTransactionStats).toHaveBeenLastCalledWith(
+        'GVENDOR123',
+        range,
+      );
     });
   });
 
@@ -88,101 +103,141 @@ describe('AnalyticsController', () => {
       service.getDailyVolumeChart.mockResolvedValue(chartResponse);
     });
 
-    it('applies default params when no query params provided', async () => {
-      await controller.getDailyVolumeChart(undefined, undefined, mockUser);
+    it('applies default params when query is undefined or empty', async () => {
+      await controller.getDailyVolumeChart(undefined, mockUser);
 
       expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
         'GVENDOR123',
         30,
         'UTC',
+        'day',
+      );
+
+      const emptyQuery = new ChartQueryDto();
+      await controller.getDailyVolumeChart(emptyQuery, mockUser);
+
+      expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
+        'GVENDOR123',
+        30,
+        'UTC',
+        'day',
       );
     });
 
     it('passes custom days param through', async () => {
-      await controller.getDailyVolumeChart('7', undefined, mockUser);
+      const query = Object.assign(new ChartQueryDto(), { days: 7 });
+      await controller.getDailyVolumeChart(query, mockUser);
 
       expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
         'GVENDOR123',
         7,
         'UTC',
+        'day',
       );
     });
 
     it('passes custom timezone param through', async () => {
-      await controller.getDailyVolumeChart(
-        undefined,
-        'America/New_York',
-        mockUser,
-      );
+      const query = Object.assign(new ChartQueryDto(), {
+        timezone: 'America/New_York',
+      });
+      await controller.getDailyVolumeChart(query, mockUser);
 
       expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
         'GVENDOR123',
         30,
         'America/New_York',
-      );
-    });
-
-    it('falls back to 30 days for invalid days param', async () => {
-      await controller.getDailyVolumeChart('abc', undefined, mockUser);
-      expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
-        'GVENDOR123',
-        30,
-        'UTC',
-      );
-    });
-
-    it('falls back to 30 days for negative days', async () => {
-      await controller.getDailyVolumeChart('-5', undefined, mockUser);
-      expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
-        'GVENDOR123',
-        30,
-        'UTC',
-      );
-    });
-
-    it('falls back to 30 days for days > 365', async () => {
-      await controller.getDailyVolumeChart('999', undefined, mockUser);
-      expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
-        'GVENDOR123',
-        30,
-        'UTC',
-      );
-    });
-
-    it('falls back to 30 days for zero', async () => {
-      await controller.getDailyVolumeChart('0', undefined, mockUser);
-      expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
-        'GVENDOR123',
-        30,
-        'UTC',
-      );
-    });
-
-    it('accepts max valid days (365)', async () => {
-      await controller.getDailyVolumeChart('365', undefined, mockUser);
-      expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
-        'GVENDOR123',
-        365,
-        'UTC',
-      );
-    });
-
-    it('falls back to 30 for 366', async () => {
-      await controller.getDailyVolumeChart('366', undefined, mockUser);
-      expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
-        'GVENDOR123',
-        30,
-        'UTC',
+        'day',
       );
     });
 
     it('passes both custom days and timezone', async () => {
-      await controller.getDailyVolumeChart('14', 'Europe/London', mockUser);
+      const query = Object.assign(new ChartQueryDto(), {
+        days: 14,
+        timezone: 'Europe/London',
+      });
+      await controller.getDailyVolumeChart(query, mockUser);
+
       expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
         'GVENDOR123',
         14,
         'Europe/London',
+        'day',
       );
+    });
+
+    describe('time zone resolution order (#1156)', () => {
+      it('uses query timezone first even if vendor has a saved timezone', async () => {
+        const accountDetailsRepo = {
+          findByVendorAddress: jest.fn().mockResolvedValue({
+            vendorAddress: 'GVENDOR123',
+            timezone: 'Asia/Tokyo',
+          }),
+        };
+        const c = new AnalyticsController(
+          service as unknown as AnalyticsService,
+          accountDetailsRepo as unknown as VendorAccountDetailsRepository,
+        );
+        const query = Object.assign(new ChartQueryDto(), {
+          timezone: 'America/Chicago',
+        });
+
+        await c.getDailyVolumeChart(query, mockUser);
+
+        expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
+          'GVENDOR123',
+          30,
+          'America/Chicago',
+          'day',
+        );
+        expect(accountDetailsRepo.findByVendorAddress).not.toHaveBeenCalled();
+      });
+
+      it('uses saved timezone when query timezone is omitted', async () => {
+        const accountDetailsRepo = {
+          findByVendorAddress: jest.fn().mockResolvedValue({
+            vendorAddress: 'GVENDOR123',
+            timezone: 'Asia/Tokyo',
+          }),
+        };
+        const c = new AnalyticsController(
+          service as unknown as AnalyticsService,
+          accountDetailsRepo as unknown as VendorAccountDetailsRepository,
+        );
+
+        await c.getDailyVolumeChart(undefined, mockUser);
+
+        expect(accountDetailsRepo.findByVendorAddress).toHaveBeenCalledWith(
+          'GVENDOR123',
+        );
+        expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
+          'GVENDOR123',
+          30,
+          'Asia/Tokyo',
+          'day',
+        );
+      });
+
+      it('defaults to UTC when query timezone is omitted and vendor has no saved timezone', async () => {
+        const accountDetailsRepo = {
+          findByVendorAddress: jest.fn().mockResolvedValue(null),
+        };
+        const c = new AnalyticsController(
+          service as unknown as AnalyticsService,
+          accountDetailsRepo as unknown as VendorAccountDetailsRepository,
+        );
+
+        await c.getDailyVolumeChart(undefined, mockUser);
+
+        expect(accountDetailsRepo.findByVendorAddress).toHaveBeenCalledWith(
+          'GVENDOR123',
+        );
+        expect(service.getDailyVolumeChart).toHaveBeenCalledWith(
+          'GVENDOR123',
+          30,
+          'UTC',
+          'day',
+        );
+      });
     });
   });
 });

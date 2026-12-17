@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -26,6 +27,8 @@ import { UpdateNotificationPreferencesDto } from './dto/update-notification-pref
 import { VendorProfileResponseDto } from './dto/vendor-profile-response.dto';
 import { NotificationPreferencesResponseDto } from './dto/notification-preferences-response.dto';
 import { UpdateNotificationPreferencesResponseDto } from './dto/update-notification-preferences-response.dto';
+import { VendorNotificationsQueryDto } from './dto/vendor-notifications-query.dto';
+import { VendorNotificationHistoryPaginatedResponseDto } from './dto/vendor-notification-history-response.dto';
 import { VendorProfileService } from './vendor-profile.service';
 
 @ApiTags('Vendor')
@@ -53,6 +56,8 @@ export class VendorProfileController {
   })
   @ApiResponse({ status: 400, description: 'Invalid profile data.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -77,6 +82,8 @@ export class VendorProfileController {
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 404, description: 'Profile not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get()
   get(@CurrentUser() user: AuthUser) {
@@ -102,6 +109,8 @@ export class VendorProfileController {
   })
   @ApiResponse({ status: 400, description: 'Invalid profile data.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Put()
   @HttpCode(HttpStatus.OK)
@@ -127,6 +136,8 @@ export class VendorProfileController {
   })
   @ApiResponse({ status: 400, description: 'Invalid update payload.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Patch()
   update(@Body() dto: UpdateVendorProfileDto, @CurrentUser() user: AuthUser) {
@@ -148,6 +159,8 @@ export class VendorProfileController {
     type: NotificationPreferencesResponseDto,
   })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('notifications')
   getNotifications(@CurrentUser() user: AuthUser) {
@@ -172,6 +185,8 @@ export class VendorProfileController {
   })
   @ApiResponse({ status: 400, description: 'Invalid preferences payload.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Patch('notifications')
   @HttpCode(HttpStatus.OK)
@@ -182,6 +197,26 @@ export class VendorProfileController {
     return this.vendorProfileService.updateNotificationPreferences(
       user.address,
       dto,
+    );
+  }
+
+  @ApiOperation({ summary: 'Get vendor notification history' })
+  @ApiResponse({
+    status: 200,
+    description: 'Paginated notification history for the authenticated vendor.',
+    type: VendorNotificationHistoryPaginatedResponseDto,
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('notifications/history')
+  getNotificationHistory(
+    @CurrentUser() user: AuthUser,
+    @Query() query: VendorNotificationsQueryDto,
+  ) {
+    return this.vendorProfileService.getNotificationHistory(
+      user.address,
+      query,
     );
   }
 }

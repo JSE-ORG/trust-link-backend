@@ -33,6 +33,7 @@ const disputedEscrow: EscrowRecord = {
   vendorAddress: 'vendor-address',
   state: 'DISPUTED',
   trackingId: 'TRK-XYZ',
+  carrier: null,
   shippedAt: new Date('2026-01-01T00:00:00.000Z'),
   deliveredAt: null,
   deliveryRecordedAt: null,
@@ -198,9 +199,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       state: 'COMPLETED',
     });
 
-    await expect(
-      service.resolve(disputedEscrow.id, 'RELEASE'),
-    ).rejects.toThrow(ConflictException);
+    await expect(service.resolve(disputedEscrow.id, 'RELEASE')).rejects.toThrow(
+      ConflictException,
+    );
     expect(contractService.resolveDispute).not.toHaveBeenCalled();
   });
 
@@ -210,9 +211,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       state: 'REFUNDED',
     });
 
-    await expect(
-      service.resolve(disputedEscrow.id, 'REFUND'),
-    ).rejects.toThrow(ConflictException);
+    await expect(service.resolve(disputedEscrow.id, 'REFUND')).rejects.toThrow(
+      ConflictException,
+    );
     expect(contractService.resolveDispute).not.toHaveBeenCalled();
   });
 
@@ -222,9 +223,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       new Error('Network failure'),
     );
 
-    await expect(
-      service.resolve(disputedEscrow.id, 'RELEASE'),
-    ).rejects.toThrow('Network failure');
+    await expect(service.resolve(disputedEscrow.id, 'RELEASE')).rejects.toThrow(
+      'Network failure',
+    );
     expect(repository.markCompleted).not.toHaveBeenCalled();
     expect(repository.markRefunded).not.toHaveBeenCalled();
   });
@@ -243,9 +244,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       contractEscrowId: null,
     });
 
-    await expect(
-      service.resolve(disputedEscrow.id, 'RELEASE'),
-    ).rejects.toThrow(ConflictException);
+    await expect(service.resolve(disputedEscrow.id, 'RELEASE')).rejects.toThrow(
+      ConflictException,
+    );
     expect(contractService.resolveDispute).not.toHaveBeenCalled();
   });
 
@@ -354,7 +355,14 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
         expect.objectContaining({ where: undefined, skip: 0, take: 20 }),
       );
       expect(disputeRepository.count).toHaveBeenCalledWith(undefined);
-      expect(result).toEqual({ data: [], total: 0, page: 1, limit: 20 });
+      expect(result).toEqual({
+        data: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+        totalPages: 0,
+        hasNextPage: false,
+      });
     });
 
     it('filters by status and computes skip from page/limit', async () => {

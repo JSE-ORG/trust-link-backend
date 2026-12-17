@@ -14,10 +14,10 @@ import {
   ApiResponse,
 } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
-import { THROTTLE_WINDOW_MS } from './common/security/throttle.config';
 import type { Response } from 'express';
+import { THROTTLE_WINDOW_MS } from './common/security/throttle.config';
 import { AppService } from './app.service';
-import { getAppVersion } from './common/version';
+import { getAppName, getAppVersion } from './common/version';
 import { ConfigService } from './config/config.service';
 import { PrismaService } from './prisma/prisma.service';
 import { CacheService } from './cache/cache.service';
@@ -26,6 +26,7 @@ import { SorobanHealthService } from './stellar/soroban-health.service';
 import { LivenessResponseDto } from './common/dto/liveness-response.dto';
 import { ReadinessResponseDto } from './common/dto/readiness-response.dto';
 import { VersionResponseDto } from './common/dto/version-response.dto';
+import { ServiceInfoResponseDto } from './common/dto/service-info-response.dto';
 import { ErrorResponseDto } from './common/dto/error-response.dto';
 
 type ComponentStatus = 'ok' | 'down';
@@ -64,16 +65,33 @@ export class AppController {
     private readonly sorobanHealthService?: SorobanHealthService,
   ) {}
 
-  @ApiOperation({ summary: 'Root endpoint — welcome message' })
+  /**
+   * Returns root service metadata including application name, version, and documentation link.
+   *
+   * @returns Service identity and documentation URL.
+   * @throws InternalServerErrorException on unexpected runtime failure.
+   */
+  @ApiOperation({
+    summary: 'Root endpoint — service name, version and docs path',
+  })
+  @ApiOkResponse({
+    description: 'Service identity.',
+    type: ServiceInfoResponseDto,
+  })
   @ApiResponse({
-    status: 200,
-    description: 'Service welcome message.',
-    type: String,
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Internal server error.',
+    type: ErrorResponseDto,
   })
   @Throttle({ default: { limit: 100, ttl: THROTTLE_WINDOW_MS } })
   @Get()
-  getHello(): string {
-    return this.appService.getHello();
+  getInfo(): ServiceInfoResponseDto {
+    return this.appService.getInfo(this.configService.isProduction());
   }
 
   /**
@@ -99,6 +117,7 @@ export class AppController {
     description: 'Internal server error.',
     type: ErrorResponseDto,
   })
+  @SkipThrottle() // Probe endpoints must never be rate-limited (issue #970).
   @Get('health/live')
   @HttpCode(HttpStatus.OK)
   getLiveness(): LivenessResponseDto {
@@ -147,6 +166,7 @@ export class AppController {
     description: 'Internal server error.',
     type: ErrorResponseDto,
   })
+  @SkipThrottle() // Probe endpoints must never be rate-limited (issue #970).
   @Get('health/ready')
   async getReadiness(
     @Res() res: Response,
@@ -279,14 +299,26 @@ export class AppController {
     description: 'Version information returned.',
     type: VersionResponseDto,
   })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Internal server error.',
+    type: ErrorResponseDto,
+  })
   @Throttle({ default: { limit: 100, ttl: THROTTLE_WINDOW_MS } })
   @Get('version')
   @HttpCode(HttpStatus.OK)
   getVersion(): VersionResponseDto {
+    const commit = this.configService.get('GIT_SHA');
     return {
       version: getAppVersion(),
-      name: '@truestlink/trustlink-backend',
+      name: getAppName(),
       environment: this.configService.get('NODE_ENV'),
+      ...(commit ? { commit } : {}),
     };
   }
 

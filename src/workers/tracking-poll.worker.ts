@@ -3,13 +3,21 @@ import {
   Logger,
   OnApplicationShutdown,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { TracingService } from '../tracing/tracing.service';
+import { MetricsService } from '../tracing/metrics.service';
 import { EscrowRepository } from '../escrow/escrow.repository';
-import { LogisticsService } from '../logistics/logistics.service';
+import { LogisticsProviderRegistry } from '../logistics/logistics-provider.registry';
 import { ContractService } from '../stellar/contract.service';
 import { ConfigService } from '../config/config.service';
 import { TEN_MINUTES_MS } from '../common/constants/time.constants';
+import { NotificationsService } from '../notifications/notifications.service';
+
+/** Max escrows the tracking poll evaluates in a single cycle. */
+const TRACKING_POLL_BATCH_SIZE = 50;
+/** Max concurrent carrier calls within a single tracking poll cycle. */
+const TRACKING_POLL_CONCURRENCY = 5;
 
 @Injectable()
 export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
@@ -35,10 +43,14 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
 
   constructor(
     private readonly escrowRepository: EscrowRepository,
-    private readonly logisticsService: LogisticsService,
+    private readonly logisticsRegistry: LogisticsProviderRegistry,
     private readonly contractService: ContractService,
     private readonly configService: ConfigService,
     private readonly tracing: TracingService,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
+    @Optional()
+    private readonly metrics?: MetricsService,
   ) {}
 
   /**
@@ -76,6 +88,9 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
     return address;
   }
 
+  /**
+   * Starts the periodic shipment tracking poll interval on module initialization.
+   */
   onModuleInit(): void {
     if (this.configService.get('NODE_ENV') === 'test') {
       return;
@@ -86,6 +101,9 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
     }, TEN_MINUTES_MS);
   }
 
+  /**
+   * Cleans up the polling interval timer during application shutdown.
+   */
   onApplicationShutdown(): void {
     if (this.timer) {
       clearInterval(this.timer);
@@ -93,6 +111,9 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  /**
+   * Executes a polling cycle to sync shipment delivery status from carriers and update escrows.
+   */
   async run(): Promise<void> {
     // #840 — Skip a tick that arrives while the previous run is still going,
     // rather than starting a second overlapping cycle.
@@ -103,10 +124,17 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
       return;
     }
     this.running = true;
+    const startTime = Date.now();
+    let outcome: 'success' | 'error' = 'success';
 
     try {
       await this.runCycle();
+    } catch (err) {
+      outcome = 'error';
+      throw err;
     } finally {
+      const durationMs = Date.now() - startTime;
+      this.metrics?.recordWorkerCycle('tracking-poll', outcome, durationMs);
       // Cleared even when the cycle throws, or the worker would refuse every
       // subsequent tick and silently stop recording deliveries.
       this.running = false;
@@ -115,35 +143,26 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
 
   private async runCycle(): Promise<void> {
     try {
-      const shipments = await this.escrowRepository.findShippedWithTracking();
+      // #960 — The repository excludes unmapped escrows (no contractEscrowId)
+      // in-query and caps the result set, so no carrier call is wasted and the
+      // cycle is bounded per tick.
+      const shipments = await this.escrowRepository.findShippedWithTracking(
+        TRACKING_POLL_BATCH_SIZE,
+      );
 
-      for (const escrow of shipments) {
-        if (!escrow.trackingId) {
-          continue;
-        }
-
-        try {
-          await this.traced(
+      await this.runWithConcurrency(
+        shipments,
+        TRACKING_POLL_CONCURRENCY,
+        (escrow) =>
+          this.traced(
             'worker.tracking_poll.escrow',
             {
               'trustlink.escrow.id': escrow.id,
               'trustlink.escrow.vendor_address': escrow.vendorAddress,
             },
             () => this.processShipment(escrow),
-          );
-        } catch (error) {
-          this.logger.error(
-            JSON.stringify({
-              msg: 'tracking_poll.escrow_failed',
-              escrowId: escrow.id,
-              trackingId: escrow.trackingId,
-              eventType: 'tracking_poll',
-              error: error instanceof Error ? error.message : String(error),
-            }),
-            error instanceof Error ? error.stack : undefined,
-          );
-        }
-      }
+          ),
+      );
     } catch (error) {
       this.logger.error(
         JSON.stringify({
@@ -157,6 +176,44 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
+   * Runs `worker` over `items` with at most `concurrency` in flight at once.
+   * A failure on one item is logged as `tracking_poll.escrow_failed` and the
+   * remaining items continue — one bad carrier call never aborts the batch
+   * (issue #1057).
+   */
+  private async runWithConcurrency<T extends { id: string }>(
+    items: T[],
+    concurrency: number,
+    worker: (item: T) => Promise<void>,
+  ): Promise<void> {
+    let index = 0;
+    const next = async (): Promise<void> => {
+      if (index >= items.length) {
+        return;
+      }
+      const item = items[index++];
+      try {
+        await worker(item);
+      } catch (error) {
+        this.logger.error(
+          JSON.stringify({
+            msg: 'tracking_poll.escrow_failed',
+            escrowId: item.id,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
+      return next();
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, items.length) }).map(() =>
+        next(),
+      ),
+    );
+  }
+
+  /**
    * Refreshes one escrow's tracking status and records delivery on-chain.
    *
    * Runs as a child of the poll run's root span. Every `continue` in the
@@ -166,23 +223,18 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
   private async processShipment(escrow: {
     id: string;
     trackingId: string | null;
+    carrier: string | null;
     contractEscrowId: bigint | null;
     vendorAddress: string;
   }): Promise<void> {
-    {
-      const status = await this.logisticsService.getStatus(escrow.trackingId!);
-      if (status.status !== 'DELIVERED') {
+    try {
+      // The repository query already excludes these rows (#960); the guards
+      // keep a stale or hand-built row from reaching the carrier or the chain.
+      if (!escrow.trackingId) {
         return;
       }
-
-      // Claim the escrow before any network call. This follows the same
-      // claim-and-release pattern as AutoReleaseWorker (#507): if the
-      // contract call fails, the claim is cleared so the next poll cycle
-      // retries. Without this, a failed recordDelivery leaves the escrow
-      // in DELIVERED state permanently out of sync with the chain.
-      // `record_delivery(env, caller: Address, escrow_id: u64)` addresses
-      // the escrow by the contract's own id, not this row's UUID. Without
-      // the mapping there is no call to make.
+      // `record_delivery` addresses the escrow by the contract's own id, so an
+      // unmapped row has no call to make.
       if (escrow.contractEscrowId === null) {
         this.logger.warn(
           JSON.stringify({
@@ -194,6 +246,55 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
         return;
       }
 
+      const status = await this.logisticsRegistry.getStatus(
+        escrow.carrier,
+        escrow.trackingId,
+      );
+      if (status.status === 'DELAYED' && this.notificationsService) {
+        try {
+          const updated = await this.escrowRepository.findById(escrow.id);
+          if (updated) {
+            await this.notificationsService.notifyShipmentDelay(updated);
+          }
+        } catch (error) {
+          this.logger.error(
+            JSON.stringify({
+              msg: 'tracking_poll.delay_notification_failed',
+              escrowId: escrow.id,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+            error instanceof Error ? error.stack : undefined,
+          );
+        }
+        return;
+      }
+      if (status.status === 'EXCEPTION' && this.notificationsService) {
+        try {
+          const updated = await this.escrowRepository.findById(escrow.id);
+          if (updated) {
+            await this.notificationsService.notifyShipmentException(updated);
+          }
+        } catch (error) {
+          this.logger.error(
+            JSON.stringify({
+              msg: 'tracking_poll.exception_notification_failed',
+              escrowId: escrow.id,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+            error instanceof Error ? error.stack : undefined,
+          );
+        }
+        return;
+      }
+      if (status.status !== 'DELIVERED') {
+        return;
+      }
+
+      // #960 — The repository excludes unmapped escrows (no contractEscrowId)
+      // in-query, so every escrow reaching here has a mapping and a contract
+      // call can be made. The claim-and-release pattern follows
+      // AutoReleaseWorker (#507): if the contract call fails, the claim is
+      // cleared so the next poll cycle retries.
       const claimed = await this.escrowRepository.claimDelivery(escrow.id);
       if (!claimed) {
         return;
@@ -206,12 +307,31 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
           escrow.contractEscrowId,
           this.requireAdminAddress(),
         );
-        await this.escrowRepository.markDelivered(escrow.id, new Date());
+        const updated = await this.escrowRepository.markDelivered(
+          escrow.id,
+          new Date(),
+        );
+        if (this.notificationsService) {
+          try {
+            await this.notificationsService.notifyDelivered(updated);
+          } catch (error) {
+            this.logger.error(
+              JSON.stringify({
+                msg: 'tracking_poll.notification_failed',
+                escrowId: escrow.id,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+              error instanceof Error ? error.stack : undefined,
+            );
+          }
+        }
       } catch (error) {
         // Release the claim so the next poll cycle can retry.
         await this.escrowRepository.clearDeliveryClaim(escrow.id);
         throw error;
       }
+    } finally {
+      await this.escrowRepository.markTrackingChecked(escrow.id);
     }
   }
 }

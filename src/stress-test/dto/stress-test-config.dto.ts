@@ -2,10 +2,15 @@ import {
   IsNumber,
   IsString,
   IsArray,
+  ArrayMinSize,
   IsOptional,
   Min,
   Max,
   IsBoolean,
+  IsIn,
+  Matches,
+  ArrayMaxSize,
+  MaxLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -24,19 +29,23 @@ export class VirtualProfile {
   @ApiProperty({
     description: 'Target number of requests per second for this profile.',
     minimum: 1,
+    maximum: 1000,
     example: 50,
   })
   @IsNumber()
   @Min(1)
+  @Max(1000)
   requestsPerSecond!: number;
 
   @ApiProperty({
     description: 'Duration of the load profile in seconds.',
     minimum: 1,
+    maximum: 3600,
     example: 60,
   })
   @IsNumber()
   @Min(1)
+  @Max(3600)
   duration!: number;
 
   @ApiProperty({
@@ -44,6 +53,9 @@ export class VirtualProfile {
     example: '/api/escrows',
   })
   @IsString()
+  @Matches(/^\/[^@]*$/, {
+    message: 'endpoint must start with / and contain no @, scheme or host',
+  })
   endpoint!: string;
 
   @ApiPropertyOptional({
@@ -52,7 +64,7 @@ export class VirtualProfile {
     example: 'GET',
   })
   @IsOptional()
-  @IsString()
+  @IsIn(['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
   @ApiPropertyOptional({
@@ -102,18 +114,33 @@ export class StressTestConfigDto {
     example: 'escrow-create-peak-load',
   })
   @IsString()
+  @MaxLength(100)
+  @Matches(/\S/, { message: 'testName must not be blank' })
   testName!: string;
 
   @ApiProperty({
     description: 'One or more load profiles to run as part of the test.',
     type: [VirtualProfile],
+    maxItems: 10,
+    example: [
+      {
+        concurrentUsers: 100,
+        requestsPerSecond: 50,
+        duration: 60,
+        endpoint: '/api/escrows',
+        method: 'GET',
+      },
+    ],
   })
   @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
   profiles!: VirtualProfile[];
 
   @ApiPropertyOptional({
     description: 'Pass/fail thresholds evaluated against the run results.',
     type: PerformanceThresholds,
+    example: { maxResponseTime: 500, maxErrorRate: 1, minThroughput: 40 },
   })
   @IsOptional()
   thresholds?: PerformanceThresholds;

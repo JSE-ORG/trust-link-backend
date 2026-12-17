@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AnalyticsService } from './analytics.service';
+import { AnalyticsRepository } from './analytics.repository';
 import { EscrowState, PrismaService } from '../../prisma/prisma.service';
 import { ensureVendors } from '../../../test/prisma-helpers';
 import { DailyVolumeDataDto } from './analytics.dto';
@@ -12,6 +13,7 @@ describe('AnalyticsService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AnalyticsService,
+        AnalyticsRepository,
         {
           provide: PrismaService,
           useValue: new PrismaService(),
@@ -526,7 +528,7 @@ describe('AnalyticsService', () => {
       expect(result.stats.averageTransactionValue).toBe(130);
     });
 
-    it('returns channel metrics as false when no tracking settings exist', async () => {
+    it('defaults email=true and sms=false when vendor has no settings row', async () => {
       await prisma.escrow.create({
         data: {
           vendorAddress: '0xVendorNoSettings',
@@ -541,7 +543,7 @@ describe('AnalyticsService', () => {
 
       const result = await service.getTransactionStats('0xVendorNoSettings');
 
-      expect(result.channels.email.notificationsEnabled).toBe(false);
+      expect(result.channels.email.notificationsEnabled).toBe(true);
       expect(result.channels.sms.notificationsEnabled).toBe(false);
     });
 
@@ -795,15 +797,11 @@ describe('AnalyticsService', () => {
         averageTransactionValue: 100,
       });
 
-      const startDate = new Date('2024-01-01');
-      const endDate = new Date('2024-01-05');
-
       // Access private method using bracket notation
       const filledData = service['fillDateGaps'](
         dailyMap,
-        startDate,
-        endDate,
-        'UTC',
+        '2024-01-01',
+        '2024-01-05',
       );
 
       expect(filledData.length).toBe(5);
@@ -866,6 +864,7 @@ describe('AnalyticsService.getTransactionStats aggregation (#843)', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AnalyticsService,
+        AnalyticsRepository,
         { provide: PrismaService, useValue: new PrismaService() },
       ],
     }).compile();
@@ -956,8 +955,9 @@ describe('AnalyticsService.getTransactionStats aggregation (#843)', () => {
     expect(stats.completionRate).toBeCloseTo((2 / 9) * 100, 10);
     expect(stats.disputeRate).toBeCloseTo((1 / 9) * 100, 10);
     expect(stats.averageTransactionValue).toBe(50);
+    // No settings row, so the platform default (EMAIL only) applies (#943).
     expect(channels).toEqual({
-      email: { notificationsEnabled: false },
+      email: { notificationsEnabled: true },
       sms: { notificationsEnabled: false },
     });
     expect(typeof lastUpdated).toBe('string');
@@ -966,6 +966,8 @@ describe('AnalyticsService.getTransactionStats aggregation (#843)', () => {
       [
         'activeTransactions',
         'activeVolume',
+        'averageHoursToDeliver',
+        'averageHoursToShip',
         'averageTransactionValue',
         'cancelledTransactions',
         'completedTransactions',

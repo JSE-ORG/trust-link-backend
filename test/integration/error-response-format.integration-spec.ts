@@ -1,6 +1,7 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
+import { createGlobalPipes } from '../../src/common/pipes/global-pipes';
 import { AppModule } from '../../src/app.module';
 
 describe('Standard error response format (issue #235)', () => {
@@ -32,13 +33,7 @@ describe('Standard error response format (issue #235)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
   });
 
@@ -60,6 +55,29 @@ describe('Standard error response format (issue #235)', () => {
     const res = await request(app.getHttpServer())
       .post('/auth/challenge')
       .send({})
+      .expect(400);
+
+    expectStandardError(res.body, 400, '/auth/challenge');
+  });
+
+  it('preserves the 413 status for oversized JSON request bodies', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/auth/challenge')
+      .set('Content-Type', 'application/json')
+      .send(
+        Buffer.from(JSON.stringify({ payload: 'x'.repeat(2 * 1024 * 1024) })),
+      )
+      .expect(413);
+
+    expectStandardError(res.body, 413, '/auth/challenge');
+    expect(res.body.error).toBe('Payload Too Large');
+  });
+
+  it('preserves the 400 status for malformed JSON request bodies', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/auth/challenge')
+      .set('Content-Type', 'application/json')
+      .send('{"invalid":')
       .expect(400);
 
     expectStandardError(res.body, 400, '/auth/challenge');

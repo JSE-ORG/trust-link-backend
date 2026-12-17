@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { CacheService } from '../cache/cache.service';
+import { ConfigService } from '../config/config.service';
 import {
   EscrowRecord,
   EscrowState,
   PrismaService,
+  toDisputeRecord,
   toEscrowRecord,
 } from '../prisma/prisma.service';
 import { MILLISECONDS_PER_HOUR } from '../common/constants/time.constants';
@@ -15,9 +18,84 @@ import {
 } from './escrow.constants';
 import {
   AutoReleaseEligibleResult,
+  EscrowListFilter,
+  EscrowWithDispute,
   EventsResult,
   VendorEscrowsResult,
 } from './escrow.types';
+
+/** Escrow fields stored as `DateTime` that a JSON round trip turns into strings. */
+const ESCROW_DATE_FIELDS = [
+  'shippedAt',
+  'trackingCheckedAt',
+  'deliveredAt',
+  'deliveryRecordedAt',
+  'autoReleaseSubmittedAt',
+  'cancelledAt',
+  'fundedAt',
+  'disputedAt',
+  'completedAt',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+/**
+ * Restores the types a Redis round trip strips from a cached escrow (#1003).
+ *
+ * `CacheService` stores Redis values with `JSON.stringify`, so Date fields come
+ * back from `JSON.parse` as ISO strings and `contractEscrowId` comes back as a
+ * decimal string (see the BigInt.prototype.toJSON patch in
+ * `common/bigint-json.ts`). The in-memory fallback keeps the original objects,
+ * so on that path every field already has the right type and is left alone.
+ */
+export function reviveCachedEscrow(cached: EscrowRecord): EscrowRecord {
+  const record: EscrowRecord = { ...cached };
+  for (const field of ESCROW_DATE_FIELDS) {
+    const value = record[field] as unknown;
+    if (typeof value === 'string') {
+      record[field] = new Date(value);
+    }
+  }
+  const contractEscrowId = record.contractEscrowId as unknown;
+  if (typeof contractEscrowId === 'string') {
+    record.contractEscrowId = BigInt(contractEscrowId);
+  }
+  return record;
+}
+
+/** A date-only `to` (YYYY-MM-DD) includes that whole day. */
+function endOfRange(to: string): { lt: Date } | { lte: Date } {
+  const date = new Date(to);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    return { lt: date };
+  }
+  return { lte: date };
+}
+
+function buildEscrowWhere(filter: EscrowListFilter): Prisma.EscrowWhereInput {
+  const where: Prisma.EscrowWhereInput = {};
+  if (filter.vendorAddress) where.vendorAddress = filter.vendorAddress;
+  if (filter.buyerAddress) where.buyerAddress = filter.buyerAddress;
+  if (filter.state) {
+    where.state = Array.isArray(filter.state)
+      ? { in: filter.state as EscrowState[] }
+      : (filter.state as EscrowState);
+  }
+  if (filter.from || filter.to) {
+    where.createdAt = {
+      ...(filter.from ? { gte: new Date(filter.from) } : {}),
+      ...(filter.to ? endOfRange(filter.to) : {}),
+    };
+  }
+  if (filter.q) {
+    where.OR = [
+      { itemName: { contains: filter.q, mode: 'insensitive' } },
+      { itemRef: { contains: filter.q, mode: 'insensitive' } },
+    ];
+  }
+  return where;
+}
 
 @Injectable()
 export class EscrowRepository {
@@ -25,7 +103,18 @@ export class EscrowRepository {
     private readonly prisma: PrismaService,
     @Optional()
     private readonly cache?: CacheService,
+    @Optional()
+    private readonly config?: ConfigService,
   ) {}
+
+  /** `ESCROW_CACHE_TTL_SECONDS`, defaulting to and capped at 60 (R-CA-03). */
+  private cacheTtlSeconds(): number {
+    const configured = this.config?.get<number>('ESCROW_CACHE_TTL_SECONDS');
+    return Math.min(
+      configured ?? ESCROW_CACHE_TTL_SECONDS,
+      ESCROW_CACHE_TTL_SECONDS,
+    );
+  }
 
   private cacheKey(id: string): string {
     return `escrow:${id}`;
@@ -77,16 +166,18 @@ export class EscrowRepository {
   }
 
   /**
-   * Returns a cached escrow by ID (60-second Redis TTL) or falls through
-   * to the database on a cache miss.
+   * Returns a cached escrow by ID (TTL from `ESCROW_CACHE_TTL_SECONDS`, at
+   * most 60 seconds) or falls through
+   * to the database on a cache miss. Cached records are revived so callers
+   * get the same field types on a hit as on a miss.
    */
   async findById(id: string): Promise<EscrowRecord | null> {
     const cached = await this.cache?.get<EscrowRecord>(this.cacheKey(id));
-    if (cached) return cached;
+    if (cached) return reviveCachedEscrow(cached);
     const row = await this.prisma.escrow.findUnique({ where: { id } });
     if (!row) return null;
     const record = toEscrowRecord(row);
-    await this.cache?.set(this.cacheKey(id), record, ESCROW_CACHE_TTL_SECONDS);
+    await this.cache?.set(this.cacheKey(id), record, this.cacheTtlSeconds());
     return record;
   }
 
@@ -132,9 +223,18 @@ export class EscrowRepository {
 
   /** Updates the escrow state and invalidates its cache entry. */
   async updateState(id: string, state: EscrowState): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
+    const data: Prisma.EscrowUpdateInput = { state };
+    if (state === 'FUNDED' && !existing?.fundedAt) {
+      data.fundedAt = new Date();
+    } else if (state === 'DISPUTED' && !existing?.disputedAt) {
+      data.disputedAt = new Date();
+    } else if (state === 'COMPLETED' && !existing?.completedAt) {
+      data.completedAt = new Date();
+    }
     const result = await this.prisma.escrow.update({
       where: { id },
-      data: { state },
+      data,
     });
     await this.invalidate(id);
     return toEscrowRecord(result);
@@ -158,13 +258,34 @@ export class EscrowRepository {
    */
   async findVendorEscrows(
     vendorAddress: string,
-    state: string | undefined,
+    state: string | string[] | undefined,
+    sort: 'date' | 'amount',
+    order: 'asc' | 'desc',
+    page: number,
+    limit: number,
+    filters: Omit<EscrowListFilter, 'vendorAddress' | 'state'> = {},
+  ): Promise<VendorEscrowsResult> {
+    return this.findEscrows(
+      { ...filters, vendorAddress, state },
+      sort,
+      order,
+      page,
+      limit,
+    );
+  }
+
+  /**
+   * Returns a paginated, sorted slice of escrows matching every set field of
+   * `filter`. `total` is the count of all matching rows, ignoring paging.
+   */
+  async findEscrows(
+    filter: EscrowListFilter,
     sort: 'date' | 'amount',
     order: 'asc' | 'desc',
     page: number,
     limit: number,
   ): Promise<VendorEscrowsResult> {
-    const where = { vendorAddress, state: state as EscrowState | undefined };
+    const where = buildEscrowWhere(filter);
     const orderBy =
       sort === 'amount' ? { amount: order } : { createdAt: order };
     const skip = (page - 1) * limit;
@@ -182,14 +303,45 @@ export class EscrowRepository {
     return { data: data.map(toEscrowRecord), total };
   }
 
+  /** Returns the escrow with its dispute, or null when the id is unknown. */
+  async findByIdWithDispute(id: string): Promise<EscrowWithDispute | null> {
+    const row = await this.prisma.escrow.findUnique({
+      where: { id },
+      include: { disputes: true },
+    });
+    if (!row) return null;
+    const { disputes, ...escrow } = row;
+    return {
+      escrow: toEscrowRecord(escrow),
+      dispute: disputes[0] ? toDisputeRecord(disputes[0]) : null,
+    };
+  }
+
   /**
-   * Transitions the escrow to SHIPPED, records the tracking ID and ship
-   * timestamp, then invalidates the cache.
+   * Transitions the escrow to SHIPPED, records the tracking ID, optional
+   * carrier, and ship timestamp, then invalidates the cache.
    */
-  async markShipped(id: string, trackingId: string): Promise<EscrowRecord> {
+  async markShipped(
+    id: string,
+    trackingId: string,
+    carrier: string | null = null,
+  ): Promise<EscrowRecord> {
     const result = await this.prisma.escrow.update({
       where: { id },
-      data: { state: 'SHIPPED', trackingId, shippedAt: new Date() },
+      data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date() },
+    });
+    await this.invalidate(id);
+    return toEscrowRecord(result);
+  }
+
+  /** Records when the tracking carrier was last checked for an escrow. */
+  async markTrackingChecked(
+    id: string,
+    checkedAt = new Date(),
+  ): Promise<EscrowRecord> {
+    const result = await this.prisma.escrow.update({
+      where: { id },
+      data: { trackingCheckedAt: checkedAt },
     });
     await this.invalidate(id);
     return toEscrowRecord(result);
@@ -220,6 +372,12 @@ export class EscrowRepository {
     return row?.contractEscrowId ?? null;
   }
 
+  /**
+   * Looks up the backend UUID of an escrow by its on-chain contractEscrowId.
+   *
+   * @param contractEscrowId On-chain contract escrow ID (bigint).
+   * @returns Backend UUID string or null if not found.
+   */
   async findIdByContractEscrowId(
     contractEscrowId: bigint,
   ): Promise<string | null> {
@@ -232,9 +390,14 @@ export class EscrowRepository {
 
   /** Transitions the escrow to COMPLETED and invalidates the cache. */
   async markCompleted(id: string): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
+    const data: Prisma.EscrowUpdateInput = { state: 'COMPLETED' };
+    if (!existing?.completedAt) {
+      data.completedAt = new Date();
+    }
     const result = await this.prisma.escrow.update({
       where: { id },
-      data: { state: 'COMPLETED' },
+      data,
     });
     await this.invalidate(id);
     return toEscrowRecord(result);
@@ -316,17 +479,40 @@ export class EscrowRepository {
   }
 
   /**
-   * Returns all SHIPPED escrows that have a non-null trackingId,
-   * used by the tracking poll worker to check for delivery updates.
+   * Returns a capped page of SHIPPED escrows that have a non-null trackingId
+   * and a mapped `contractEscrowId`, belonging to vendors with tracking
+   * enabled (or with no settings row, defaulting to true). Unmapped escrows
+   * (no `contractEscrowId`) are excluded in-query so the tracking poll never
+   * wastes a carrier call on them (#960).
+   *
+   * Results prioritize escrows that have never been checked, then the oldest
+   * check timestamp, so a capped batch rotates across all eligible rows.
    */
-  findShippedWithTracking(): Promise<EscrowRecord[]> {
-    // Both predicates are in the `where` so Postgres can use the whole
-    // `@@index([state, trackingId])` — previously the `trackingId` half ran
-    // as a JS `.filter` after every SHIPPED row had already been loaded and
-    // transferred (#669). `not: null` (never `not: undefined`) is what emits
-    // `IS NOT NULL`.
+  findShippedWithTracking(limit = 50): Promise<EscrowRecord[]> {
+    // `contractEscrowId: { not: null }` excludes unmapped escrows before any
+    // carrier call, so a slow or missing contract mapping never costs a
+    // logistics request. `take` caps the batch per cycle. Both predicates are
+    // in the `where` so Postgres can use `@@index([state, trackingId])`.
     return this.prisma.escrow
-      .findMany({ where: { state: 'SHIPPED', trackingId: { not: null } } })
+      .findMany({
+        where: {
+          state: 'SHIPPED',
+          trackingId: { not: null },
+          contractEscrowId: { not: null },
+          vendor: {
+            NOT: {
+              trackingSettings: {
+                enableTracking: false,
+              },
+            },
+          },
+        },
+        orderBy: [
+          { trackingCheckedAt: { sort: 'asc', nulls: 'first' } },
+          { createdAt: 'asc' },
+        ],
+        take: limit,
+      })
       .then((escrows) => escrows.map(toEscrowRecord));
   }
 
@@ -342,10 +528,14 @@ export class EscrowRepository {
    * for a combination the application cannot produce, so the query matches
    * nothing and auto-release silently never fires (issue #395).
    *
+   * At most `limit` oldest-delivered records are returned, so a backlog cannot
+   * grow each worker cycle's load.
+   *
    * @returns an {@link AutoReleaseEligibleResult} of eligible escrow records.
    */
   findAutoReleaseEligible(
     referenceTime = new Date(),
+    limit = 50,
   ): Promise<AutoReleaseEligibleResult> {
     const cutoff = new Date(
       referenceTime.getTime() -
@@ -366,6 +556,7 @@ export class EscrowRepository {
         // (and therefore which is retried after a partial failure) would vary
         // between runs.
         orderBy: [{ deliveredAt: 'asc' }, { id: 'asc' }],
+        take: limit,
       })
       .then((rows) => rows.map(toEscrowRecord));
   }
@@ -490,5 +681,36 @@ export class EscrowRepository {
     });
     await this.invalidate(id);
     return toEscrowRecord(result);
+  }
+
+  /**
+   * Returns completed escrow count and dispute rate percentage (0-100) for public vendor profile (#1153).
+   */
+  async getVendorPublicStats(
+    vendorAddress: string,
+  ): Promise<{ completedEscrows: number; disputeRate: number }> {
+    const groups = await this.prisma.escrow.groupBy({
+      by: ['state'],
+      where: { vendorAddress },
+      _count: { _all: true },
+    });
+
+    let total = 0;
+    let completed = 0;
+    let disputed = 0;
+
+    for (const g of groups) {
+      const count = g._count._all;
+      total += count;
+      if (g.state === 'COMPLETED' || g.state === 'RELEASED') {
+        completed += count;
+      }
+      if (g.state === 'DISPUTED') {
+        disputed += count;
+      }
+    }
+
+    const disputeRate = total > 0 ? (disputed / total) * 100 : 0;
+    return { completedEscrows: completed, disputeRate };
   }
 }

@@ -5,13 +5,18 @@
  *   GET /auth?account=<G...>  →  { transaction: "<base64-xdr>" }
  *   POST /auth { transaction: "<signed-base64-xdr>" }  →  { token: "<jwt>" }
  */
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Prisma } from '@prisma/client';
 import { Keypair, Networks, TransactionBuilder } from '@stellar/stellar-sdk';
 import request from 'supertest';
+import { createGlobalPipes } from '../../src/common/pipes/global-pipes';
 import { Sep10Controller } from '../../src/auth/sep10/sep10.controller';
 import { Sep10Service } from '../../src/auth/sep10/sep10.service';
+import {
+  MAX_CHALLENGE_TRANSACTION_LENGTH,
+  MAX_REFRESH_TOKEN_LENGTH,
+} from '../../src/auth/sep10/sep10.constants';
 import { ConfigService } from '../../src/config/config.service';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { TEST_SIGNING_SECRET } from '../auth-helper';
@@ -123,9 +128,7 @@ describe('SEP-10 authentication (issue #23)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
     sep10Service = moduleFixture.get(Sep10Service);
   });
@@ -241,5 +244,31 @@ describe('SEP-10 authentication (issue #23)', () => {
       .post('/auth')
       .send({ transaction: forgedXdr })
       .expect(401);
+  });
+
+  // issue #935: both of these used to reach the Stellar SDK and return 500.
+  it('GET /auth without an account returns 400', async () => {
+    await request(app.getHttpServer()).get('/auth').expect(400);
+  });
+
+  it('GET /auth with an invalid account returns 400', async () => {
+    await request(app.getHttpServer())
+      .get('/auth')
+      .query({ account: 'bogus' })
+      .expect(400);
+  });
+
+  it('POST /auth with an oversized transaction returns 400', async () => {
+    await request(app.getHttpServer())
+      .post('/auth')
+      .send({ transaction: 'A'.repeat(MAX_CHALLENGE_TRANSACTION_LENGTH + 1) })
+      .expect(400);
+  });
+
+  it('POST /auth/refresh with an oversized token returns 400', async () => {
+    await request(app.getHttpServer())
+      .post('/auth/refresh')
+      .send({ refreshToken: 'a'.repeat(MAX_REFRESH_TOKEN_LENGTH + 1) })
+      .expect(400);
   });
 });

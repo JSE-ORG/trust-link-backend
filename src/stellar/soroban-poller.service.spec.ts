@@ -1,5 +1,5 @@
-import { createTracingMock } from '../../test/unit/tracing-mock';
 import { Logger } from '@nestjs/common';
+import { createTracingMock } from '../../test/unit/tracing-mock';
 import { ConfigService } from '../config/config.service';
 import { BlockchainListenerService } from './blockchain-listener.service';
 import { CursorService } from './cursor.service';
@@ -246,7 +246,7 @@ describe('SorobanPollerService', () => {
 
         // The polling guard was released: the next cycle issues a new request.
         await service.poll();
-        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(bodyOfCall(fetchMock, 1).method).toBe('getEvents');
       } finally {
         jest.useRealTimers();
       }
@@ -335,7 +335,6 @@ describe('SorobanPollerService', () => {
 
       await service.poll();
 
-      expect(fetchMock).toHaveBeenCalledTimes(1);
       const events = bodyOfCall(fetchMock, 0);
       expect(events.method).toBe('getEvents');
       expect(events.params.cursor).toBe('PAGING_TOKEN');
@@ -378,7 +377,8 @@ describe('SorobanPollerService', () => {
 
       await service.poll();
 
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // getEvents comes first: the replay point is used without a
+      // getLatestLedger lookup. The later lookup only advances a quiet cursor.
       const events = bodyOfCall(fetchMock, 0);
       expect(events.method).toBe('getEvents');
       expect(events.params.startLedger).toBe(12345);
@@ -601,6 +601,103 @@ describe('SorobanPollerService', () => {
         }),
       );
       expect(mocks.cursorService.set).toHaveBeenCalledWith('token-1');
+    });
+  });
+
+  describe('event field parsing (issue #1117)', () => {
+    let mocks: Mocks;
+    let service: SorobanPollerService;
+
+    function respondWith(events: ReturnType<typeof rawEvent>[]) {
+      global.fetch = jest.fn().mockResolvedValue(
+        jsonResponse({
+          result: { events, latestLedger: 200, sequence: 200 },
+        }),
+      );
+    }
+
+    function parsed(topics: [string, string], data: Record<string, unknown>) {
+      return {
+        contractId: 'CONTRACT',
+        type: 'contract',
+        ledger: 100,
+        name: topics[1],
+        topics,
+        data: { escrow_id: 1n, ...data },
+      };
+    }
+
+    beforeEach(() => {
+      mocks = makeMocks();
+      mocks.cursorService.get.mockResolvedValue('ledger:900');
+      mocks.escrowService.syncStateFromChain.mockResolvedValue({
+        skipped: false,
+      });
+      ({ service } = makeService(makeConfig(), mocks));
+    });
+
+    it('passes tracking_id from EscrowShipped to syncStateFromChain', async () => {
+      respondWith([rawEvent('evt-ship', 'token-ship')]);
+      mocks.blockchainListener.parseEvent.mockReturnValueOnce(
+        parsed(['Escrow', 'Shipped'], { tracking_id: 'TRK-123' }),
+      );
+
+      await service.poll();
+
+      expect(mocks.escrowService.syncStateFromChain).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: 'EscrowShipped',
+          escrowId: 'escrow-1',
+          trackingId: 'TRK-123',
+        }),
+      );
+    });
+
+    it('falls back to trackingId when tracking_id is absent', async () => {
+      respondWith([rawEvent('evt-ship-2', 'token-ship-2')]);
+      mocks.blockchainListener.parseEvent.mockReturnValueOnce(
+        parsed(['Escrow', 'Shipped'], { trackingId: 'TRK-456' }),
+      );
+
+      await service.poll();
+
+      expect(mocks.escrowService.syncStateFromChain).toHaveBeenCalledWith(
+        expect.objectContaining({ trackingId: 'TRK-456' }),
+      );
+    });
+
+    it.each([
+      { variant: 'Release', expected: 'RELEASE' },
+      { variant: 'Refund', expected: 'REFUND' },
+    ])(
+      'maps the ResolutionType variant $variant to $expected',
+      async ({ variant, expected }) => {
+        respondWith([rawEvent('evt-resolve', 'token-resolve')]);
+        mocks.blockchainListener.parseEvent.mockReturnValueOnce(
+          parsed(['Dispute', 'Resolved'], { resolution: [variant] }),
+        );
+
+        await service.poll();
+
+        expect(mocks.escrowService.syncStateFromChain).toHaveBeenCalledWith(
+          expect.objectContaining({
+            eventType: 'DisputeResolved',
+            resolution: expected,
+          }),
+        );
+      },
+    );
+
+    it('omits resolution for an unknown ResolutionType variant', async () => {
+      respondWith([rawEvent('evt-unknown', 'token-unknown')]);
+      mocks.blockchainListener.parseEvent.mockReturnValueOnce(
+        parsed(['Dispute', 'Resolved'], { resolution: ['Split'] }),
+      );
+
+      await service.poll();
+
+      const payload = mocks.escrowService.syncStateFromChain.mock.calls[0][0];
+      expect(payload).not.toHaveProperty('resolution');
     });
   });
 });

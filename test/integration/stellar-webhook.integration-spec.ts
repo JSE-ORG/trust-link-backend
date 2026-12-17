@@ -4,11 +4,12 @@
  * Verifies Stellar Horizon webhook processing with HMAC verification,
  * idempotency (duplicate detection), and escrow state updates.
  */
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import * as crypto from 'crypto';
 import * as express from 'express';
 import request from 'supertest';
+import { createGlobalPipes } from '../../src/common/pipes/global-pipes';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 
@@ -32,9 +33,7 @@ describe('POST /webhooks/stellar (issue #294)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
+    app.useGlobalPipes(...createGlobalPipes());
 
     // Replicate the raw body middleware from main.ts for the webhook endpoint
     app.use(
@@ -147,6 +146,38 @@ describe('POST /webhooks/stellar (issue #294)', () => {
     expect(res2.body.received).toBe(true);
     expect(res2.body.skipped).toBe(true);
     expect(res2.body.reason).toBe('duplicate');
+  });
+
+  it('returns 2xx for simultaneous deliveries and stores one processed id', async () => {
+    const opId = `op-concurrent-${Date.now()}`;
+    const payload = makeWebhookPayload({
+      id: opId,
+      type: 'account_created',
+      to: undefined,
+      from: 'GSENDER001',
+    });
+    const body = Buffer.from(JSON.stringify(payload), 'utf8');
+    const sig = sign(body, WEBHOOK_SECRET);
+    const deliver = () =>
+      request(app.getHttpServer())
+        .post('/webhooks/stellar')
+        .set('Content-Type', 'application/json')
+        .set('x-stellar-signature', sig)
+        .send(payload);
+
+    const [first, second] = await Promise.all([deliver(), deliver()]);
+
+    expect(
+      [first.status, second.status].every((status) => status === 200),
+    ).toBe(true);
+    expect(
+      [first.body, second.body].filter((body) => body.skipped),
+    ).toHaveLength(1);
+    expect(
+      await prisma.processedWebhookEvent.count({
+        where: { operationId: opId },
+      }),
+    ).toBe(1);
   });
 
   it('tracks duplicate events in ProcessedWebhookEvent table', async () => {

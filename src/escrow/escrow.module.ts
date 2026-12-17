@@ -7,9 +7,11 @@ import { StellarModule } from '../stellar/stellar.module';
 import { S3PresignService } from '../common/services/s3-presign.service';
 import { EscrowController } from './escrow.controller';
 import { VendorEscrowController } from './vendor-escrow.controller';
+import { BuyerEscrowController } from './buyer-escrow.controller';
 import { EscrowRepository } from './escrow.repository';
 import { EscrowService } from './escrow.service';
 import { BuyerDisputeService } from './buyer-dispute.service';
+import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 
 @Module({
   imports: [
@@ -18,10 +20,15 @@ import { BuyerDisputeService } from './buyer-dispute.service';
     DisputeModule,
     forwardRef(() => StellarModule),
   ],
-  controllers: [EscrowController, VendorEscrowController],
+  controllers: [
+    EscrowController,
+    VendorEscrowController,
+    BuyerEscrowController,
+  ],
   providers: [
     EscrowService,
     EscrowRepository,
+    VendorProfileRepository,
     BuyerDisputeService,
     S3PresignService,
     JwtGuard,

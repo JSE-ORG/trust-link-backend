@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
+import { createGlobalPipes } from '../../src/common/pipes/global-pipes';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { bearer } from '../auth-helper';
@@ -21,9 +22,7 @@ describe('POST /escrow idempotency scoping (issue #397)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
     prisma = app.get(PrismaService);
     await prisma.reset();
@@ -120,6 +119,38 @@ describe('POST /escrow idempotency scoping (issue #397)', () => {
       where: { vendorAddress: VENDOR_A },
     });
     expect(escrows).toHaveLength(1);
+  });
+
+  // issue #932
+  it('rejects a reused key with a different body with 422', async () => {
+    const key = crypto.randomUUID();
+    const body = {
+      itemName: 'Original item',
+      itemRef: 'original-item',
+      amount: 42,
+      currency: 'USDC',
+      buyerAddress: BUYER,
+    };
+
+    await request(app.getHttpServer())
+      .post('/escrow')
+      .set('Authorization', bearer(VENDOR_A))
+      .set('Idempotency-Key', key)
+      .send(body)
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/escrow')
+      .set('Authorization', bearer(VENDOR_A))
+      .set('Idempotency-Key', key)
+      .send({ ...body, itemName: 'Other item', itemRef: 'other-item' })
+      .expect(422);
+
+    const escrows = await prisma.escrow.findMany({
+      where: { vendorAddress: VENDOR_A },
+    });
+    expect(escrows).toHaveLength(1);
+    expect(escrows[0].itemRef).toBe('original-item');
   });
 
   it('rejects a non-UUID Idempotency-Key with 400', async () => {

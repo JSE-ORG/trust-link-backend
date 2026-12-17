@@ -1,7 +1,8 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiProduces,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -38,6 +39,7 @@ export class VendorEscrowController {
     description: 'Paginated list of vendor escrows returned.',
     type: VendorEscrowsPaginatedResponseDto,
   })
+  @ApiResponse({ status: 400, description: 'Invalid query parameters.' })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 403, description: 'Forbidden.' })
   @ApiResponse({ status: 429, description: 'Too many requests.' })
@@ -49,5 +51,40 @@ export class VendorEscrowController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.escrowService.findVendorEscrows(user.address, query);
+  }
+
+  /**
+   * Exports the vendor's escrows as CSV, newest first, using the same filters
+   * as the list. Capped at 10,000 rows; cells that could run as spreadsheet
+   * formulas are escaped.
+   */
+  @ApiOperation({ summary: 'Export vendor escrows as CSV (max 10,000 rows)' })
+  @ApiProduces('text/csv')
+  @ApiResponse({
+    status: 200,
+    description: 'CSV file.',
+    content: {
+      'text/csv': {
+        schema: {
+          type: 'string',
+          example:
+            'id,itemName,itemRef,amount,currency,state,buyerAddress,createdAt,shippedAt,deliveredAt\n' +
+            'escrow-1,Laptop,REF-001,1000,USDC,FUNDED,GBUYER...,2026-01-01T00:00:00.000Z,,\n',
+        },
+      },
+    },
+  })
+  @ApiResponse({ status: 400, description: 'Invalid query parameters.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 5, ttl: THROTTLE_WINDOW_MS } })
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="escrows.csv"')
+  @Get('escrows/export')
+  async exportEscrows(
+    @Query() query: VendorEscrowsQueryDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<string> {
+    return this.escrowService.exportVendorEscrowsCsv(user.address, query);
   }
 }

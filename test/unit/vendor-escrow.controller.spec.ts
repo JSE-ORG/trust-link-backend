@@ -17,6 +17,7 @@ import request from 'supertest';
 import { VendorEscrowController } from '../../src/escrow/vendor-escrow.controller';
 import { EscrowService } from '../../src/escrow/escrow.service';
 import { JwtGuard } from '../../src/auth/guards/jwt.guard';
+import { ConfigService } from '../../src/config/config.service';
 import { EscrowSummaryDto } from '../../src/escrow/dto/escrow-summary.dto';
 import { bearer } from '../auth-helper';
 
@@ -48,6 +49,10 @@ describe('VendorEscrowController (issue #575)', () => {
       providers: [
         { provide: EscrowService, useValue: escrowService },
         JwtGuard,
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn((key: string) => process.env[key]) },
+        },
       ],
     }).compile();
 
@@ -75,6 +80,8 @@ describe('VendorEscrowController (issue #575)', () => {
         total: 1,
         page: 1,
         limit: 20,
+        totalPages: 1,
+        hasNextPage: false,
       }));
 
       const resA = await request(app.getHttpServer())
@@ -112,6 +119,8 @@ describe('VendorEscrowController (issue #575)', () => {
         total: 5,
         page: 1,
         limit: 20,
+        totalPages: 1,
+        hasNextPage: false,
       });
 
       const res = await request(app.getHttpServer())
@@ -128,6 +137,8 @@ describe('VendorEscrowController (issue #575)', () => {
         total: 5,
         page: 1,
         limit: 20,
+        totalPages: 1,
+        hasNextPage: false,
       });
     });
 
@@ -137,6 +148,8 @@ describe('VendorEscrowController (issue #575)', () => {
         total: 5,
         page: 2,
         limit: 2,
+        totalPages: 3,
+        hasNextPage: true,
       });
 
       const res = await request(app.getHttpServer())
@@ -158,6 +171,8 @@ describe('VendorEscrowController (issue #575)', () => {
         total: 5,
         page: 10,
         limit: 20,
+        totalPages: 1,
+        hasNextPage: false,
       });
 
       const res = await request(app.getHttpServer())
@@ -175,6 +190,8 @@ describe('VendorEscrowController (issue #575)', () => {
         total: 47,
         page: 1,
         limit: 1,
+        totalPages: 47,
+        hasNextPage: true,
       });
 
       const res = await request(app.getHttpServer())

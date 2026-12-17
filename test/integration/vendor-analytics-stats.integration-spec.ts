@@ -4,9 +4,10 @@
  * Verifies transaction statistics: counts, volume, completion/dispute rates,
  * vendor data isolation, and empty-data behaviour for new vendors.
  */
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
+import { createGlobalPipes } from '../../src/common/pipes/global-pipes';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { EscrowState } from '../../src/prisma/prisma.service';
@@ -31,9 +32,7 @@ describe('GET /vendor/analytics (issue #289)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
     prisma = app.get(PrismaService);
     await prisma.reset();
@@ -51,6 +50,7 @@ describe('GET /vendor/analytics (issue #289)', () => {
     vendorAddress: string,
     amount: number | string,
     state: EscrowState = 'FUNDED',
+    createdAt?: Date,
   ): Promise<void> {
     await prisma.escrow.create({
       data: {
@@ -61,6 +61,7 @@ describe('GET /vendor/analytics (issue #289)', () => {
         buyerAddress: BUYER,
         vendorAddress,
         state,
+        ...(createdAt ? { createdAt } : {}),
       },
     });
   }
@@ -96,6 +97,55 @@ describe('GET /vendor/analytics (issue #289)', () => {
       .expect(200);
 
     expect(res.body.stats.totalTransactions).toBe(3);
+  });
+
+  it('filters all stats and speed metrics by the inclusive createdAt date range', async () => {
+    await seedEscrow(
+      VENDOR_A,
+      100,
+      'COMPLETED',
+      new Date('2026-10-10T10:00:00Z'),
+    );
+    await prisma.escrow.create({
+      data: {
+        vendorAddress: VENDOR_A,
+        itemName: 'In range disputed',
+        itemRef: `ref-${Date.now()}-range-disputed`,
+        amount: 50,
+        currency: 'USDC',
+        buyerAddress: BUYER,
+        state: 'DISPUTED',
+        createdAt: new Date('2026-10-20T10:00:00Z'),
+      },
+    });
+    await prisma.escrow.create({
+      data: {
+        vendorAddress: VENDOR_A,
+        itemName: 'Outside shipped',
+        itemRef: `ref-${Date.now()}-range-outside`,
+        amount: 900,
+        currency: 'USDC',
+        buyerAddress: BUYER,
+        state: 'DELIVERED',
+        createdAt: new Date('2026-11-01T10:00:00Z'),
+        shippedAt: new Date('2026-11-01T12:00:00Z'),
+        deliveredAt: new Date('2026-11-01T16:00:00Z'),
+      },
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/vendor/analytics?from=2026-10-01&to=2026-10-31')
+      .set('Authorization', AUTH_A)
+      .expect(200);
+
+    expect(res.body.stats.totalTransactions).toBe(2);
+    expect(res.body.stats.totalVolume).toBe(150);
+    expect(res.body.stats.completedTransactions).toBe(1);
+    expect(res.body.stats.disputedTransactions).toBe(1);
+    expect(res.body.stats.completionRate).toBe(50);
+    expect(res.body.stats.disputeRate).toBe(50);
+    expect(res.body.stats.averageHoursToShip).toBeNull();
+    expect(res.body.stats.averageHoursToDeliver).toBeNull();
   });
 
   it('returns stats with correct total volume', async () => {
@@ -267,6 +317,8 @@ describe('GET /vendor/analytics (issue #289)', () => {
       [
         'activeTransactions',
         'activeVolume',
+        'averageHoursToDeliver',
+        'averageHoursToShip',
         'averageTransactionValue',
         'cancelledTransactions',
         'completedTransactions',
@@ -287,5 +339,63 @@ describe('GET /vendor/analytics (issue #289)', () => {
 
   it('returns 401 for unauthenticated requests', async () => {
     await request(app.getHttpServer()).get('/vendor/analytics').expect(401);
+  });
+  // ── Shipping and delivery speed metrics (issue #1154) ────────────────────
+
+  it('reports null averageHoursToShip and averageHoursToDeliver when no escrows have shipped or delivered', async () => {
+    await seedEscrow(VENDOR_A, 100, 'FUNDED');
+
+    const res = await request(app.getHttpServer())
+      .get('/vendor/analytics')
+      .set('Authorization', AUTH_A)
+      .expect(200);
+
+    expect(res.body.stats.averageHoursToShip).toBeNull();
+    expect(res.body.stats.averageHoursToDeliver).toBeNull();
+  });
+
+  it('computes averageHoursToShip and averageHoursToDeliver with known timestamps', async () => {
+    const baseTime = new Date('2026-05-01T10:00:00.000Z');
+    // Escrow 1: shipped in 2 hours, delivered in 4 hours after shipment
+    await prisma.escrow.create({
+      data: {
+        itemName: 'Speed test 1',
+        itemRef: `ref-speed-1-${Date.now()}`,
+        amount: 100,
+        currency: 'USDC',
+        buyerAddress: BUYER,
+        vendorAddress: VENDOR_A,
+        state: 'DELIVERED',
+        createdAt: baseTime,
+        shippedAt: new Date(baseTime.getTime() + 2 * 3600 * 1000),
+        deliveredAt: new Date(baseTime.getTime() + 6 * 3600 * 1000),
+      },
+    });
+
+    // Escrow 2: shipped in 4 hours, delivered in 6 hours after shipment
+    await prisma.escrow.create({
+      data: {
+        itemName: 'Speed test 2',
+        itemRef: `ref-speed-2-${Date.now()}`,
+        amount: 200,
+        currency: 'USDC',
+        buyerAddress: BUYER,
+        vendorAddress: VENDOR_A,
+        state: 'DELIVERED',
+        createdAt: baseTime,
+        shippedAt: new Date(baseTime.getTime() + 4 * 3600 * 1000),
+        deliveredAt: new Date(baseTime.getTime() + 10 * 3600 * 1000),
+      },
+    });
+
+    const res = await request(app.getHttpServer())
+      .get('/vendor/analytics')
+      .set('Authorization', AUTH_A)
+      .expect(200);
+
+    // (2 + 4) / 2 = 3 hours to ship
+    expect(res.body.stats.averageHoursToShip).toBeCloseTo(3, 1);
+    // (4 + 6) / 2 = 5 hours to deliver
+    expect(res.body.stats.averageHoursToDeliver).toBeCloseTo(5, 1);
   });
 });

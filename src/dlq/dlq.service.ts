@@ -1,4 +1,13 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { buildPaginatedEnvelope } from '../common/pagination/pagination.helper';
+import { MetricsService } from '../tracing/metrics.service';
 import {
   FailedTransactionFilter,
   FailedTransactionRepository,
@@ -8,8 +17,20 @@ import {
   FailedTransactionRecord,
   ListFailedTransactionsQuery,
   PaginatedFailedTransactions,
+  DlqSummary,
   ReplayFn,
+  REPLAYING_STALE_THRESHOLD_MS,
 } from './dlq.types';
+
+/** A date-only `to` (YYYY-MM-DD) includes that whole day. */
+function endOfRange(to: string): { lt: Date } | { lte: Date } {
+  const date = new Date(to);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    return { lt: date };
+  }
+  return { lte: date };
+}
 
 /**
  * Issue #303 – Persistent dead-letter queue backed by Prisma.
@@ -25,6 +46,8 @@ export class DlqService {
 
   constructor(
     private readonly failedTransactions: FailedTransactionRepository,
+    @Optional()
+    private readonly metrics?: MetricsService,
   ) {}
 
   /**
@@ -40,27 +63,45 @@ export class DlqService {
   async enqueue(
     input: EnqueueFailedTransactionInput,
   ): Promise<FailedTransactionRecord> {
-    return this.failedTransactions.create({
+    const record = await this.failedTransactions.create({
       operation: input.operation,
       escrowId: input.escrowId,
       errorMessage: input.errorMessage,
       ledgerFeedback: input.ledgerFeedback,
       attempts: input.attempts,
     });
+    this.metrics?.recordDlqSize(1);
+    return record;
   }
 
   /**
    * Returns a page of dead-letter rows, newest first, with optional
-   * `status` / `operation` / `escrowId` filters.
+   * `status` / `operation` / `escrowId` / `from` / `to` filters.
    *
    * Pagination is clamped, not validated: `page` floors to 1 and `limit` is
    * forced into `[1, 100]` (default 20), so an out-of-range query returns a
    * best-effort page instead of a 400. `total` is the count for the same
    * filter, so `Math.ceil(total / limit)` gives the page count.
+   *
+   * @param query Optional filtering and pagination criteria.
+   * @returns Paginated envelope with matched dead-letter records.
+   * @throws BadRequestException if `from` is after `to`.
    */
   async list(
     query: ListFailedTransactionsQuery = {},
   ): Promise<PaginatedFailedTransactions> {
+    if (query.from && query.to) {
+      const fromTime = new Date(query.from).getTime();
+      const toDate = new Date(query.to);
+      const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(query.to);
+      const toTime = isDateOnly
+        ? toDate.getTime() + 86_400_000
+        : toDate.getTime();
+      if (isDateOnly ? fromTime >= toTime : fromTime > toTime) {
+        throw new BadRequestException('from must not be after to');
+      }
+    }
+
     const page = Math.max(1, Number(query.page) || 1);
     const rawLimit = Number(query.limit) || 20;
     const limit = Math.min(100, Math.max(1, rawLimit));
@@ -70,17 +111,33 @@ export class DlqService {
     if (query.status) where.status = query.status;
     if (query.operation) where.operation = query.operation;
     if (query.escrowId) where.escrowId = query.escrowId;
+    if (query.from || query.to) {
+      where.createdAt = {
+        ...(query.from ? { gte: new Date(query.from) } : {}),
+        ...(query.to ? endOfRange(query.to) : {}),
+      };
+    }
 
     const [records, total] = await Promise.all([
       this.failedTransactions.findMany({ where, skip, take: limit }),
       this.failedTransactions.count(where),
     ]);
 
+    return buildPaginatedEnvelope(records, total, page, limit);
+  }
+
+  async summary(): Promise<DlqSummary> {
+    const counts = await this.failedTransactions.summary();
     return {
-      data: records,
-      total,
-      page,
-      limit,
+      pendingReview: counts.PENDING_REVIEW,
+      replaying: counts.REPLAYING,
+      replayed: counts.REPLAYED,
+      abandoned: counts.ABANDONED,
+      total:
+        counts.PENDING_REVIEW +
+        counts.REPLAYING +
+        counts.REPLAYED +
+        counts.ABANDONED,
     };
   }
 
@@ -103,17 +160,40 @@ export class DlqService {
    * Re-execute the original operation via `replay`. On success the record is
    * marked `REPLAYED` and the new tx hash is stored; on failure the attempts
    * counter is bumped and the record stays `PENDING_REVIEW` for further review.
+   *
+   * Issue #952 / #1050: Claims the record atomically before replay to prevent concurrent
+   * submissions to the chain. Returns 409 if another request claimed it first.
    */
   async replay(id: string, replay: ReplayFn): Promise<FailedTransactionRecord> {
     const record = await this.requireRecord(id);
-    if (record.status !== 'PENDING_REVIEW') {
-      throw new Error(`Failed transaction ${id} is not pending review`);
+    const staleThreshold = new Date(Date.now() - REPLAYING_STALE_THRESHOLD_MS);
+    const isStaleReplaying =
+      record.status === 'REPLAYING' &&
+      new Date(record.updatedAt).getTime() <= staleThreshold.getTime();
+
+    if (record.status !== 'PENDING_REVIEW' && !isStaleReplaying) {
+      throw new ConflictException(
+        `Failed transaction ${id} is not pending review (status: ${record.status})`,
+      );
+    }
+
+    // Issue #952 / #1050: Atomically claim the record before replaying
+    const claimed = await this.failedTransactions.claimForReplay(
+      id,
+      staleThreshold,
+    );
+    if (!claimed) {
+      throw new ConflictException(
+        `Failed transaction ${id} is already being replayed or was replayed`,
+      );
     }
 
     let txHash: string;
     try {
-      txHash = await replay(record);
+      txHash = await replay(claimed);
     } catch (err: unknown) {
+      // Release the claim and increment attempts on failure
+      await this.failedTransactions.releaseClaim(id);
       await this.failedTransactions.incrementAttempts(
         id,
         err instanceof Error ? err.message : String(err),
@@ -130,23 +210,44 @@ export class DlqService {
       throw err;
     }
 
-    return this.failedTransactions.markReplayed(id, txHash);
+    const replayed = await this.failedTransactions.markReplayed(id, txHash);
+    this.metrics?.recordDlqSize(-1);
+    return replayed;
   }
 
   /**
    * Marks a dead-letter row `ABANDONED` — an operator has decided the
    * failed operation will not be retried — and stamps `reviewedAt`.
    *
-   * Terminal in practice: `replay` only acts on `PENDING_REVIEW` rows, so an
-   * abandoned row can no longer be replayed through this service. Unlike
-   * `replay` it does **not** check the current status, so calling it on an
-   * already-`REPLAYED` row would overwrite the status — callers should only
-   * abandon rows still pending review. Throws `NotFoundException` for an
-   * unknown id.
+   * Only records in `PENDING_REVIEW` status (or stuck in `REPLAYING` past the
+   * timeout) can be abandoned (issue #951, #1050); attempting to abandon a
+   * record that is already `REPLAYED` or `ABANDONED` throws `ConflictException`
+   * (HTTP 409). Throws `NotFoundException` for an unknown id.
    */
   async abandon(id: string): Promise<FailedTransactionRecord> {
-    await this.requireRecord(id);
-    return this.failedTransactions.markAbandoned(id);
+    const record = await this.requireRecord(id);
+    const staleThreshold = new Date(Date.now() - REPLAYING_STALE_THRESHOLD_MS);
+    const isStaleReplaying =
+      record.status === 'REPLAYING' &&
+      new Date(record.updatedAt).getTime() <= staleThreshold.getTime();
+
+    if (record.status !== 'PENDING_REVIEW' && !isStaleReplaying) {
+      throw new ConflictException(
+        `Failed transaction ${id} cannot be abandoned (status: ${record.status})`,
+      );
+    }
+
+    const abandoned = await this.failedTransactions.markAbandoned(
+      id,
+      staleThreshold,
+    );
+    if (!abandoned) {
+      throw new ConflictException(
+        `Failed transaction ${id} cannot be abandoned (status: ${record.status})`,
+      );
+    }
+    this.metrics?.recordDlqSize(-1);
+    return abandoned;
   }
 
   /**

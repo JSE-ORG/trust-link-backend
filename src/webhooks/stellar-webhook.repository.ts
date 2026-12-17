@@ -12,10 +12,14 @@ import { PrismaService } from '../prisma/prisma.service';
  */
 @Injectable()
 export class StellarWebhookRepository {
-  constructor(
-    @Inject(PrismaService) private readonly prisma: PrismaService,
-  ) {}
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
+  /**
+   * Checks whether the webhook operation ID has already been processed.
+   *
+   * @param operationId Horizon operation identifier.
+   * @returns True if already processed.
+   */
   async isProcessed(operationId: string): Promise<boolean> {
     const event = await this.prisma.processedWebhookEvent.findUnique({
       where: { operationId },
@@ -24,15 +28,56 @@ export class StellarWebhookRepository {
     return event !== null;
   }
 
-  async markProcessed(operationId: string): Promise<void> {
-    await this.prisma.processedWebhookEvent.create({
-      data: { operationId },
-    });
+  /**
+   * Records a webhook operation ID as processed in the database.
+   *
+   * @param operationId Horizon operation identifier.
+   * @returns True if successfully marked, false if conflict occurred.
+   */
+  async markProcessed(operationId: string): Promise<boolean> {
+    try {
+      await this.prisma.processedWebhookEvent.create({
+        data: { operationId },
+      });
+      return true;
+    } catch (error) {
+      // The unique operationId constraint is the atomic arbiter when two
+      // Horizon deliveries race past isProcessed(). Only that conflict means
+      // another request already owns this event; other DB errors must surface.
+      if (this.isUniqueConstraintViolation(error)) {
+        return false;
+      }
+      throw error;
+    }
   }
 
+  /**
+   * Removes a processed webhook operation ID record on processing failure.
+   *
+   * @param operationId Horizon operation identifier.
+   */
   async unmarkProcessed(operationId: string): Promise<void> {
     await this.prisma.processedWebhookEvent.delete({
       where: { operationId },
     });
+  }
+
+  /**
+   * Deletes processed webhook event rows older than `before` (issue #962).
+   * The `@@index([processedAt])` on the model makes this a cheap index scan.
+   */
+  async pruneOlderThan(before: Date) {
+    return this.prisma.processedWebhookEvent.deleteMany({
+      where: { processedAt: { lt: before } },
+    });
+  }
+
+  private isUniqueConstraintViolation(error: unknown): boolean {
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'P2002'
+    );
   }
 }

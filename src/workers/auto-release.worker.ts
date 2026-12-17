@@ -3,8 +3,10 @@ import {
   Logger,
   OnApplicationShutdown,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { TracingService } from '../tracing/tracing.service';
+import { MetricsService } from '../tracing/metrics.service';
 import { DisputeRepository } from '../dispute/dispute.repository';
 import { EscrowRepository } from '../escrow/escrow.repository';
 import { ContractService } from '../stellar/contract.service';
@@ -50,6 +52,8 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
     private readonly contractService: ContractService,
     private readonly configService: ConfigService,
     private readonly tracing: TracingService,
+    @Optional()
+    private readonly metrics?: MetricsService,
   ) {}
 
   /**
@@ -87,6 +91,9 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
     return this.configService.requireAutoReleaseSourceAddress();
   }
 
+  /**
+   * Starts the periodic auto-release polling interval on module initialization.
+   */
   onModuleInit(): void {
     if (this.configService.get('NODE_ENV') === 'test') {
       return;
@@ -97,6 +104,9 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
     }, FIVE_MINUTES_MS);
   }
 
+  /**
+   * Clears the interval timer during application shutdown.
+   */
   onApplicationShutdown(): void {
     if (this.timer) {
       clearInterval(this.timer);
@@ -104,6 +114,11 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  /**
+   * Executes a single auto-release worker cycle, querying eligible escrows and submitting releases.
+   *
+   * @param referenceTime Timestamp used to evaluate release windows (defaults to now).
+   */
   async run(referenceTime = new Date()): Promise<void> {
     // #840 — Skip a tick that arrives while the previous run is still going,
     // rather than starting a second overlapping cycle.
@@ -114,12 +129,19 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
       return;
     }
     this.running = true;
+    const startTime = Date.now();
+    let outcome: 'success' | 'error' = 'success';
 
     try {
       await this.traced('worker.auto_release.run', {}, () =>
         this.runCycle(referenceTime),
       );
+    } catch (err) {
+      outcome = 'error';
+      throw err;
     } finally {
+      const durationMs = Date.now() - startTime;
+      this.metrics?.recordWorkerCycle('auto-release', outcome, durationMs);
       // Cleared even when the cycle throws, or the worker would refuse every
       // subsequent tick and silently stop releasing escrows for the lifetime
       // of the process.

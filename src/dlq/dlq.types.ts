@@ -1,7 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export type FailedTransactionStatus =
-  'PENDING_REVIEW' | 'REPLAYED' | 'ABANDONED';
+  'PENDING_REVIEW' | 'REPLAYING' | 'REPLAYED' | 'ABANDONED';
+
+/**
+ * Records stuck in `REPLAYING` longer than this threshold (5 minutes) are
+ * considered stale and can be replayed or abandoned again (issue #1050).
+ */
+export const REPLAYING_STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
 /**
  * Captured failure of a Stellar contract submission queued for admin review or
@@ -58,7 +64,7 @@ export class FailedTransactionRecord {
 
   @ApiProperty({
     description: 'Current status of the failed transaction review.',
-    enum: ['PENDING_REVIEW', 'REPLAYED', 'ABANDONED'],
+    enum: ['PENDING_REVIEW', 'REPLAYING', 'REPLAYED', 'ABANDONED'],
     example: 'PENDING_REVIEW',
   })
   status!: FailedTransactionStatus;
@@ -122,6 +128,8 @@ export interface ListFailedTransactionsQuery {
   escrowId?: string;
   page?: number;
   limit?: number;
+  from?: string;
+  to?: string;
 }
 
 export class PaginatedFailedTransactions {
@@ -151,6 +159,48 @@ export class PaginatedFailedTransactions {
     maximum: 100,
   })
   limit!: number;
+
+  @ApiProperty({
+    description: 'Total number of pages available.',
+    example: 1,
+    minimum: 0,
+  })
+  totalPages!: number;
+
+  @ApiProperty({
+    description: 'Whether there is a subsequent page available.',
+    example: false,
+  })
+  hasNextPage!: boolean;
+}
+
+export class DlqSummary {
+  @ApiProperty({ description: 'Transactions waiting for review.', example: 12 })
+  pendingReview!: number;
+
+  @ApiProperty({
+    description: 'Transactions currently being replayed.',
+    example: 2,
+  })
+  replaying!: number;
+
+  @ApiProperty({
+    description: 'Transactions successfully replayed.',
+    example: 35,
+  })
+  replayed!: number;
+
+  @ApiProperty({
+    description: 'Transactions abandoned by an operator.',
+    example: 4,
+  })
+  abandoned!: number;
+
+  @ApiProperty({
+    description: 'Total failed transaction records.',
+    example: 53,
+  })
+  total!: number;
 }
 
 /**

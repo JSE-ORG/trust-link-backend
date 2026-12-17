@@ -6,10 +6,11 @@
  * logistics credential are covered together rather than behind a mocked
  * LogisticsService.
  */
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Keypair } from '@stellar/stellar-sdk';
 import request from 'supertest';
+import { createGlobalPipes } from '../../src/common/pipes/global-pipes';
 import { AppModule } from '../../src/app.module';
 import { decryptCredential } from '../../src/common/sanitization/credential-encryption.util';
 import { ConfigService } from '../../src/config/config.service';
@@ -33,9 +34,7 @@ describe('PATCH /admin/credentials/logistics (issue #776)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
 
     prisma = app.get(PrismaService);
@@ -146,7 +145,9 @@ describe('PATCH /admin/credentials/logistics (issue #776)', () => {
   it.each([
     ['a missing key', {}],
     ['an empty key', { key: '' }],
-    ['a non-string key', { key: 12345 }],
+    // The production pipe converts scalars to strings, so use an array.
+    ['a non-string key', { key: ['abc'] }],
+    ['an over long key', { key: 'k'.repeat(513) }],
   ])('rejects %s with 400 and stores nothing', async (_label, body) => {
     await request(app.getHttpServer())
       .patch(ROUTE)
@@ -155,5 +156,26 @@ describe('PATCH /admin/credentials/logistics (issue #776)', () => {
       .expect(400);
 
     expect(await storedCredential()).toBeNull();
+  });
+
+  it('trims surrounding whitespace before storing the key', async () => {
+    await request(app.getHttpServer())
+      .patch(ROUTE)
+      .set('Authorization', bearer(adminAddress, { role: 'admin' }))
+      .send({ key: `  ${NEW_KEY}  ` })
+      .expect(200);
+
+    const stored = await storedCredential();
+    expect(decryptCredential(stored!.encryptedKey, encryptionKey)).toEqual(
+      NEW_KEY,
+    );
+  });
+
+  it('accepts a key of exactly 512 characters', async () => {
+    await request(app.getHttpServer())
+      .patch(ROUTE)
+      .set('Authorization', bearer(adminAddress, { role: 'admin' }))
+      .send({ key: 'k'.repeat(512) })
+      .expect(200);
   });
 });

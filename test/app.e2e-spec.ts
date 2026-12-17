@@ -3,6 +3,7 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
+import { createGlobalPipes } from '../src/common/pipes/global-pipes';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
@@ -13,6 +14,7 @@ describe('AppController (e2e)', () => {
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
   });
 
@@ -20,7 +22,13 @@ describe('AppController (e2e)', () => {
     return request(app.getHttpServer())
       .get('/')
       .expect(200)
-      .expect('Hello World!');
+      .expect((res) => {
+        expect(res.body).toMatchObject({
+          name: 'trustlink-backend',
+          docsPath: '/api/docs',
+        });
+        expect(typeof res.body.version).toBe('string');
+      });
   });
 
   afterEach(async () => {
