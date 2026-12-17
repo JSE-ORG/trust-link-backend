@@ -4,6 +4,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
   Optional,
 } from '@nestjs/common';
 import { buildPaginatedEnvelope } from '../common/pagination/pagination.helper';
@@ -41,14 +43,28 @@ function endOfRange(to: string): { lt: Date } | { lte: Date } {
  * The API surface is unchanged — existing callers see no difference.
  */
 @Injectable()
-export class DlqService {
+export class DlqService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DlqService.name);
+
+  private stopDlqSizeMetric?: () => void;
 
   constructor(
     private readonly failedTransactions: FailedTransactionRepository,
     @Optional()
     private readonly metrics?: MetricsService,
   ) {}
+
+  /** Issue #1293: `dlq_size` is read from the database on each collection. */
+  onModuleInit(): void {
+    this.stopDlqSizeMetric = this.metrics?.observeDlqSize(() =>
+      this.failedTransactions.summary(),
+    );
+  }
+
+  onModuleDestroy(): void {
+    this.stopDlqSizeMetric?.();
+    this.stopDlqSizeMetric = undefined;
+  }
 
   /**
    * Records a failed Stellar contract submission as a new
@@ -70,7 +86,6 @@ export class DlqService {
       ledgerFeedback: input.ledgerFeedback,
       attempts: input.attempts,
     });
-    this.metrics?.recordDlqSize(1);
     return record;
   }
 
@@ -211,7 +226,6 @@ export class DlqService {
     }
 
     const replayed = await this.failedTransactions.markReplayed(id, txHash);
-    this.metrics?.recordDlqSize(-1);
     return replayed;
   }
 
@@ -246,7 +260,6 @@ export class DlqService {
         `Failed transaction ${id} cannot be abandoned (status: ${record.status})`,
       );
     }
-    this.metrics?.recordDlqSize(-1);
     return abandoned;
   }
 

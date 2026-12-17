@@ -41,14 +41,21 @@ When `OTEL_EXPORTER_OTLP_ENDPOINT` is configured, application metrics are period
 
 The following instruments are exported:
 
-| Metric Name                | Type          | Unit      | Description                                                        | Attributes                  |
-| -------------------------- | ------------- | --------- | ------------------------------------------------------------------ | --------------------------- |
-| `http_requests_total`      | Counter       | -         | Total number of HTTP requests processed                            | `route`, `method`, `status` |
-| `http_request_duration_ms` | Histogram     | `ms`      | Duration of HTTP requests                                          | `route`, `method`, `status` |
-| `worker_cycle_total`       | Counter       | -         | Total number of completed worker cycles                            | `worker`, `outcome`         |
-| `worker_cycle_duration_ms` | Histogram     | `ms`      | Duration of worker cycles                                          | `worker`, `outcome`         |
-| `dlq_size`                 | UpDownCounter | -         | Current size of the dead-letter queue (net pending transactions)   | -                           |
-| `poller_ledger_lag`        | Histogram     | `ledgers` | Difference between latest chain ledger and processed cursor ledger | -                           |
+| Metric Name                | Type               | Unit      | Description                                                          | Attributes                               |
+| -------------------------- | ------------------ | --------- | -------------------------------------------------------------------- | ---------------------------------------- |
+| `http_requests_total`      | Counter            | -         | Total number of HTTP requests processed                              | `route`, `method`, `status`              |
+| `http_request_duration_ms` | Histogram          | `ms`      | Duration of HTTP requests                                            | `route`, `method`, `status`              |
+| `worker_cycle_total`       | Counter            | -         | Total number of completed worker cycles                              | `worker`, `outcome`                      |
+| `worker_cycle_duration_ms` | Histogram          | `ms`      | Duration of worker cycles                                            | `worker`, `outcome`                      |
+| `dlq_size`                 | Gauge (observable) | -         | Open dead-letter records, counted in the database at each collection | `status` (`PENDING_REVIEW`, `REPLAYING`) |
+| `poller_ledger_lag`        | Histogram          | `ledgers` | Difference between latest chain ledger and processed cursor ledger   | -                                        |
+
+`dlq_size` is not a running total: at every export `DlqService` asks the
+database for the number of `FailedTransaction` rows per status and reports the
+open ones (`PENDING_REVIEW` and `REPLAYING`). It is correct right after a
+restart and can never go below zero. Resolved rows (`REPLAYED`, `ABANDONED`)
+are not counted. If the count query fails, that export skips `dlq_size` and a
+warning is logged; the metrics pipeline itself is unaffected.
 
 ## Local Development
 

@@ -1166,3 +1166,31 @@ describe('DLQ_RETENTION_DAYS (#1214)', () => {
     expect(invalid.error?.message).toContain('DLQ_RETENTION_DAYS');
   });
 });
+
+describe('NOTIFICATION_RETENTION_DAYS (#1296)', () => {
+  it('defaults to 180 days', () => {
+    const { error, value } = configValidationSchema.validate(
+      VALID_ENV,
+      VALIDATE_OPTIONS,
+    );
+    expect(error).toBeUndefined();
+    expect(value.NOTIFICATION_RETENTION_DAYS).toBe(180);
+  });
+
+  it('accepts a positive integer and rejects zero or fractions', () => {
+    const valid = configValidationSchema.validate(
+      { ...VALID_ENV, NOTIFICATION_RETENTION_DAYS: '30' },
+      VALIDATE_OPTIONS,
+    );
+    expect(valid.error).toBeUndefined();
+    expect(valid.value.NOTIFICATION_RETENTION_DAYS).toBe(30);
+
+    for (const bad of ['0', '1.5', 'forever']) {
+      const invalid = configValidationSchema.validate(
+        { ...VALID_ENV, NOTIFICATION_RETENTION_DAYS: bad },
+        VALIDATE_OPTIONS,
+      );
+      expect(invalid.error?.message).toContain('NOTIFICATION_RETENTION_DAYS');
+    }
+  });
+});

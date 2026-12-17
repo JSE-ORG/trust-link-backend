@@ -92,6 +92,19 @@ export class NotificationRepository {
   }
 
   /**
+   * Deletes finished (SENT or FAILED) notifications created before `before`
+   * (issue #1296). PENDING rows are never touched: the retry queue still owns them.
+   */
+  pruneFinishedOlderThan(before: Date) {
+    return this.prisma.notification.deleteMany({
+      where: {
+        status: { in: ['SENT', 'FAILED'] },
+        createdAt: { lt: before },
+      },
+    });
+  }
+
+  /**
    * Returns a paginated list of notification history for a vendor's escrows.
    * Deliberately excludes recipientAddress, message, and lastError to protect privacy.
    */

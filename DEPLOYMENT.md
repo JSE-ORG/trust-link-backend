@@ -30,6 +30,7 @@ Set all required variables before running migrations or starting the service:
 - `STELLAR_NETWORK`
 - `STELLAR_WEBHOOK_SECRET` — required in production; validates inbound Stellar webhook payloads
 - `WEBHOOK_EVENT_RETENTION_DAYS` *(optional)* — retention window in days for processed Stellar webhook event records pruned by daily cleanup; default: `30`
+- `NOTIFICATION_RETENTION_DAYS` *(optional)* — days to keep SENT and FAILED notification records (recipient + message) before the daily cleanup deletes them; PENDING rows are never deleted; default: `180`
 - `REDIS_URL`
 - `ALLOWED_ORIGINS`
 - `API_BASE_URL`
@@ -356,5 +357,6 @@ The following table lists all environment variables validated by `configValidati
 | `SOROBAN_RPC_TIMEOUT_MS` | `4000` | No | Per-request timeout in milliseconds for Soroban RPC calls; must be less than `SOROBAN_POLL_INTERVAL_MS`. |
 | `SOROBAN_START_LEDGER` | `—` | No | Optional starting ledger for Soroban polling when no cursor is stored (must be within node retention). |
 | `WEBHOOK_EVENT_RETENTION_DAYS` | `30` | No | Retention window in days for processed Stellar webhook event records before daily pruning. |
+| `NOTIFICATION_RETENTION_DAYS` | `180` | No | Days to keep SENT and FAILED notification records before daily pruning; PENDING rows are never deleted. |
 
 _Notes: "Yes (always required)" means the schema requires the value regardless of `NODE_ENV`. Some keys are conditionally required based on other variables (e.g. `SENDGRID_FROM_EMAIL` when `SENDGRID_API_KEY` is set, `TWILIO_FROM_NUMBER`/`TWILIO_AUTH_TOKEN` when `TWILIO_ACCOUNT_SID` is set, `SOROBAN_RPC_URL` when `STELLAR_NETWORK` is `MAINNET`)._
