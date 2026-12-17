@@ -358,3 +358,14 @@ The following table lists all environment variables validated by `configValidati
 | `WEBHOOK_EVENT_RETENTION_DAYS` | `30` | No | Retention window in days for processed Stellar webhook event records before daily pruning. |
 
 _Notes: "Yes (always required)" means the schema requires the value regardless of `NODE_ENV`. Some keys are conditionally required based on other variables (e.g. `SENDGRID_FROM_EMAIL` when `SENDGRID_API_KEY` is set, `TWILIO_FROM_NUMBER`/`TWILIO_AUTH_TOKEN` when `TWILIO_ACCOUNT_SID` is set, `SOROBAN_RPC_URL` when `STELLAR_NETWORK` is `MAINNET`)._
+
+## Pre-Deploy Configuration Check
+
+Validate environment variables before starting the service:
+
+```bash
+npm run config:check
+npm run config:check -- /path/to/.env
+```
+
+Every schema error is reported at once without printing secret values (exit code `0` on success, `1` on failure).

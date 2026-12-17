@@ -76,6 +76,22 @@ GET /stress-test/active/:testId
 GET /stress-test/active
 ```
 
+#### List Completed Stress Tests (Paginated)
+
+```bash
+GET /stress-test?page=1&limit=20
+```
+
+Returns the shared paginated envelope ordered newest first (`limit` is capped at `100`). Rate-limited to 30 requests per minute.
+
+#### Get Stress Test by ID
+
+```bash
+GET /stress-test/:testId
+```
+
+Returns an active or persisted stress test run by ID, or `404` if not found. Rate-limited to 30 requests per minute.
+
 ## Configuration
 
 ### Test Configuration Structure

@@ -694,3 +694,14 @@ Helpful resources:
 `npm run db:reset`, `npm run db:seed`, and `npx prisma db seed` refuse to run when `NODE_ENV=production`, the database URL is missing/invalid, or its host is not `localhost`, `127.0.0.1`, `db`, or `db-prod` (the Compose service names). This prevents accidentally resetting or populating a remote database. The guard loads `.env` without overriding environment variables.
 
 For a deliberately authorized exceptional operation, set `ALLOW_DB_RESET=1` explicitly. **This bypasses all checks and can destroy production data; only use it after confirming the target URL and taking a backup.**
+
+## Validating Configuration
+
+Run `npm run config:check` to validate your current environment against `src/config/config.schema.ts` without booting the application, or pass an env file path:
+
+```bash
+npm run config:check
+npm run config:check -- .env
+```
+
+All validation errors are printed at once without printing raw secret values. The command exits with `0` when valid and `1` otherwise.
