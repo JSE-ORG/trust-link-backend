@@ -1,4 +1,6 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { ChartQueryDto } from '../../vendor/analytics/chart-query.dto';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
 import { AdminGuard } from '../guards/admin.guard';
 import { VendorProfileRepository } from '../../vendor/vendor-profile.repository';
@@ -65,5 +67,61 @@ describe('AdminVendorsController (#1152)', () => {
     expect(vendorProfileRepository.listVendorsForAdmin).toHaveBeenCalledWith(
       query,
     );
+  });
+
+  describe('vendor address validation (#1312)', () => {
+    const known = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+
+    it.each(['not-an-address', 'GABC', ''])(
+      'rejects malformed address %p with 400 on both routes before any lookup',
+      async (address) => {
+        await expect(
+          controller.getVendorAnalytics(address, {}),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        await expect(
+          controller.getVendorAnalyticsChart(address, new ChartQueryDto()),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(vendorProfileRepository.findByAddress).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns 404 on both routes for a valid but unknown address', async () => {
+      vendorProfileRepository.findByAddress.mockResolvedValue(null);
+
+      await expect(
+        controller.getVendorAnalytics(known, {}),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      await expect(
+        controller.getVendorAnalyticsChart(known, new ChartQueryDto()),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('vendor analytics date range (#1316)', () => {
+    const known = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+
+    it('passes from and to through to getTransactionStats', async () => {
+      vendorProfileRepository.findByAddress.mockResolvedValue({
+        address: known,
+      } as never);
+      const query = { from: '2026-10-01', to: '2026-10-31' };
+
+      await controller.getVendorAnalytics(known, query);
+
+      expect(analyticsService.getTransactionStats).toHaveBeenCalledWith(
+        known,
+        query,
+      );
+    });
+
+    it('rejects a reversed range with 400', async () => {
+      await expect(
+        controller.getVendorAnalytics(known, {
+          from: '2026-10-31',
+          to: '2026-10-01',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(analyticsService.getTransactionStats).not.toHaveBeenCalled();
+    });
   });
 });

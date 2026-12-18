@@ -13,7 +13,7 @@ describe('Admin vendor analytics (#1216)', () => {
   let prisma: PrismaService;
   let adminAuth: string;
 
-  const VENDOR = 'GANALYTICSVIEW001';
+  const VENDOR = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
   const NON_ADMIN = 'GNONADMINANALYTICS001';
   const BUYER = 'GBUYERANALYTICS001';
   let seedCounter = 0;
@@ -105,7 +105,7 @@ describe('Admin vendor analytics (#1216)', () => {
   });
 
   it('returns 404 for an unknown vendor on both analytics routes', async () => {
-    const unknown = 'GUNKNOWNANALYTICSVENDOR001';
+    const unknown = 'GBDIQJQYIDOIROLV75XDGFX4XEGGVV3QZWXIAXRFXBTTXRVRXZSPJPMU';
 
     await request(app.getHttpServer())
       .get(`/admin/vendors/${unknown}/analytics`)
