@@ -419,4 +419,7 @@ export const configValidationSchema = Joi.object({
   WEBHOOK_EVENT_RETENTION_DAYS: Joi.number().integer().min(1).default(30),
   // Retention window for resolved DLQ records. Default: 90 days.
   DLQ_RETENTION_DAYS: Joi.number().integer().min(1).default(90),
+  // Retention window for SENT and FAILED notification rows (they hold the
+  // recipient and message). PENDING rows are never pruned. Default: 180 days.
+  NOTIFICATION_RETENTION_DAYS: Joi.number().integer().min(1).default(180),
 });

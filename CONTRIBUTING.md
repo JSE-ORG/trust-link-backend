@@ -161,6 +161,27 @@ To use it:
 1. Open the repository in VS Code with the **Dev Containers** extension installed.
 2. When prompted, click **Reopen in Container** (or run `Dev Containers: Reopen in Container` from the Command Palette).
 
+### Docker Compose Development (Optional)
+
+To run the API in Docker with live reload instead of on your machine:
+
+```bash
+docker compose --profile dev up app-dev
+```
+
+This starts `db` (Postgres) and `redis`, builds the Dockerfile's `builder`
+stage, applies migrations, and runs `npm run start:dev` with your `src/`
+mounted into the container. Configuration comes from `.env.example` (testnet
+placeholders), then your `.env` if you have one; `DATABASE_URL` and `REDIS_URL`
+always point at the Compose services. Saving a file under `src/` recompiles and restarts
+the app; no image rebuild is needed. Rebuild (`docker compose --profile dev
+build app-dev`) only after changing `package.json`, the lockfile or
+`prisma/schema.prisma`.
+
+Start `app-dev` by name: plain `docker compose up` still runs the existing
+`app` service, which uses the same port 3000. The production image and the
+`production` profile are unchanged.
+
 The API will be available at `http://localhost:3000`.
 Swagger docs: `http://localhost:3000/api/docs`
 

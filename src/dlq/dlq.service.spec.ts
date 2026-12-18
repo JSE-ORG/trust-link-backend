@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DlqService } from './dlq.service';
+import { MetricsService } from '../tracing/metrics.service';
 
 import { FailedTransactionRepository } from './failed-transaction.repository';
 
@@ -526,5 +527,54 @@ describe('DlqService', () => {
       expect(after.status).toBe('ABANDONED');
       expect(after.reviewedAt).toBeInstanceOf(Date);
     });
+  });
+});
+
+describe('DlqService dlq_size metric (issue #1293)', () => {
+  it('reports the gauge from the repository summary and stops on destroy', async () => {
+    const summary = jest.fn().mockResolvedValue({
+      PENDING_REVIEW: 4,
+      REPLAYING: 1,
+      REPLAYED: 0,
+      ABANDONED: 0,
+    });
+    const stop = jest.fn();
+    const metrics = {
+      observeDlqSize: jest.fn().mockReturnValue(stop),
+    } as unknown as MetricsService;
+    const service = new DlqService(
+      { summary } as unknown as FailedTransactionRepository,
+      metrics,
+    );
+
+    service.onModuleInit();
+    const source = (metrics.observeDlqSize as jest.Mock).mock.calls[0][0];
+    await expect(source()).resolves.toEqual(
+      expect.objectContaining({ PENDING_REVIEW: 4, REPLAYING: 1 }),
+    );
+    expect(summary).toHaveBeenCalledTimes(1);
+
+    service.onModuleDestroy();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('enqueue no longer moves the metric itself', async () => {
+    const metrics = {
+      observeDlqSize: jest.fn(),
+    } as unknown as MetricsService;
+    const create = jest.fn().mockResolvedValue({ id: 'x' });
+    const service = new DlqService(
+      { create } as unknown as FailedTransactionRepository,
+      metrics,
+    );
+
+    await service.enqueue({
+      operation: 'submitTransaction',
+      escrowId: 'escrow-1',
+      errorMessage: 'boom',
+    });
+
+    expect(Object.keys(metrics)).toEqual(['observeDlqSize']);
+    expect(metrics.observeDlqSize).not.toHaveBeenCalled();
   });
 });

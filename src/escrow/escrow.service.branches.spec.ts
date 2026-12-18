@@ -11,6 +11,7 @@ import {
   ConflictException,
   ForbiddenException,
   BadRequestException,
+  NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -730,6 +731,20 @@ describe('EscrowService remaining branches (issue #1223)', () => {
     await expect(svc.getEvents('e-1')).resolves.toEqual(events);
     expect(repo.findById).toHaveBeenCalledWith('e-1');
     expect(repo.findEvents).toHaveBeenCalledWith('e-1');
+  });
+
+  it('getEvents throws NotFoundException for an unknown escrow and never reads events', async () => {
+    const repo = {
+      findById: jest.fn().mockResolvedValue(null),
+      findEvents: jest.fn().mockResolvedValue([]),
+    } as unknown as jest.Mocked<EscrowRepository>;
+    const svc = makeService({ repo });
+
+    await expect(svc.getEvents('missing-id')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(repo.findById).toHaveBeenCalledWith('missing-id');
+    expect(repo.findEvents).not.toHaveBeenCalled();
   });
 
   it('findBuyerEscrows delegates to findEscrows with buyerAddress scoped to caller', async () => {

@@ -70,6 +70,44 @@ services:
       - COLLECTOR_OTLP_ENABLED=true
     restart: unless-stopped
 
+  # Development profile: live reload against the Compose Postgres and Redis.
+  # Start with `docker compose --profile dev up app-dev` (see CONTRIBUTING.md).
+  # Uses the Dockerfile's `builder` stage (all deps + generated Prisma client);
+  # the production image is unaffected.
+  app-dev:
+    build:
+      context: .
+      target: builder
+    command: sh -c "npx prisma migrate deploy && npm run start:dev"
+    ports:
+      - "3000:3000"
+    # Testnet defaults from .env.example, then your own .env if present, so the
+    # dev service follows the config schema instead of a copied env list.
+    env_file:
+      - path: .env.example
+      - path: .env
+        required: false
+    environment:
+      - DATABASE_URL=postgresql://trustlink:trustlink@db:5432/trustlink_db
+      - REDIS_URL=redis://redis:6379
+      - OTEL_ENABLED=false
+      # The .env.example SID is rejected by the Twilio client at startup; this
+      # dummy has the right format (SMS sends fail). A value in .env wins.
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-AC00000000000000000000000000000000}
+      # Polling keeps the watcher working on bind mounts that do not forward
+      # file events (Docker Desktop on macOS/Windows).
+      - TSC_WATCHFILE=DynamicPriorityPolling
+      - TSC_WATCHDIRECTORY=DynamicPriorityPolling
+    volumes:
+      - ./src:/app/src
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    profiles:
+      - dev
+
   # Production profile services
   app-prod:
     build: .

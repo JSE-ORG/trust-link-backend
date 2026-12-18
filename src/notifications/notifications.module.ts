@@ -7,6 +7,7 @@ import { ConfigService } from '../config/config.service';
 import { NotificationsService } from './notifications.service';
 import { NotificationRetryQueueService } from './notification-retry-queue.service';
 import { NotificationRepository } from './notification.repository';
+import { NotificationCleanupService } from './notification-cleanup.service';
 import { SENDGRID_CLIENT, TWILIO_CLIENT } from './notifications.tokens';
 import { VendorModule } from '../vendor/vendor.module';
 
@@ -55,6 +56,8 @@ export function createTwilioClient(config: ConfigService) {
     // notification rows through this repository (R-DB-02).
     NotificationRepository,
     NotificationRetryQueueService,
+    // Issue #1296: daily retention prune of finished notification rows.
+    NotificationCleanupService,
     {
       provide: SENDGRID_CLIENT,
       inject: [ConfigService],
