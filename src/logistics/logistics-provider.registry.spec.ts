@@ -13,11 +13,10 @@ import {
   TERMINAL_AFRICA_CARRIER,
 } from './logistics-provider.registry';
 import { GiglLogisticsService } from './gigl/gigl-logistics.service';
-import { TerminalAfricaLogisticsService } from './terminal-africa/terminal-africa-logistics.service';
 
-function makeProviderMock(carrier: string): jest.Mocked<
-  Pick<GiglLogisticsService, 'getStatus' | 'getTrackingDetails'>
-> {
+function makeProviderMock(
+  carrier: string,
+): jest.Mocked<Pick<GiglLogisticsService, 'getStatus' | 'getTrackingDetails'>> {
   return {
     getStatus: jest.fn().mockResolvedValue({
       status: 'IN_TRANSIT',
@@ -42,7 +41,7 @@ describe('LogisticsProviderRegistry', () => {
     terminalAfrica = makeProviderMock(TERMINAL_AFRICA_CARRIER);
     registry = new LogisticsProviderRegistry(
       gigl as unknown as GiglLogisticsService,
-      terminalAfrica as unknown as TerminalAfricaLogisticsService,
+      terminalAfrica,
     );
     registry.onModuleInit();
   });

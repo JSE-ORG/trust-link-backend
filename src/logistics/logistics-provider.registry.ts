@@ -55,7 +55,7 @@ export class LogisticsProviderRegistry implements OnModuleInit {
     private readonly giglService?: LogisticsService,
     @Optional()
     @Inject(TerminalAfricaLogisticsService)
-    private readonly terminalAfricaService?: TerminalAfricaLogisticsService,
+    private readonly terminalAfricaService?: LogisticsProvider,
   ) {}
 
   /**

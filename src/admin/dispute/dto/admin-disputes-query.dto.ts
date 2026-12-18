@@ -59,7 +59,8 @@ export class AdminDisputesQueryDto {
   reason?: string;
 
   @ApiPropertyOptional({
-    description: 'Filter disputes created on or after this ISO 8601 timestamp/date.',
+    description:
+      'Filter disputes created on or after this ISO 8601 timestamp/date.',
     example: '2026-05-01',
   })
   @IsOptional()

@@ -82,9 +82,7 @@ export class DisputeService {
     );
     const toExclusive =
       query.to && isDateOnlyTo
-        ? new Date(
-            new Date(`${query.to}T00:00:00.000Z`).getTime() + 86_400_000,
-          )
+        ? new Date(new Date(`${query.to}T00:00:00.000Z`).getTime() + 86_400_000)
         : undefined;
     const toInclusive =
       query.to && !isDateOnlyTo ? new Date(query.to) : undefined;
@@ -100,7 +98,7 @@ export class DisputeService {
 
     const where: Prisma.DisputeWhereInput = {};
     if (query.status) {
-      where.status = query.status as DisputeState;
+      where.status = query.status;
     }
     if (query.reason) {
       where.reason = query.reason;

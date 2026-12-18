@@ -1,7 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { CacheService } from '../../cache/cache.service';
 import { ConfigService } from '../../config/config.service';
-import { Prisma } from '@prisma/client';
 import { AnalyticsRepository } from './analytics.repository';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor.constants';
 import { ChartDataResponse, DailyVolumeDataDto } from './analytics.dto';
