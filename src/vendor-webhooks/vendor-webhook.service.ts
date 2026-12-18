@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { BadGatewayException, BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
 import { EscrowRecord, NotificationType } from '../prisma/prisma.service';
@@ -63,7 +64,7 @@ export class VendorWebhookService implements OnModuleInit, OnModuleDestroy {
 
   private request(url: string, secret: string | null, payload: object) {
     const body = JSON.stringify(payload);
-    const signature = require('crypto').createHmac('sha256', secret ?? '').update(body).digest('hex') as string;
+    const signature = crypto.createHmac('sha256', secret ?? '').update(body).digest('hex');
     return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-trustlink-webhook-event': String(payload.type), 'x-trustlink-webhook-signature': signature }, body, signal: AbortSignal.timeout(15_000) });
   }
 }
