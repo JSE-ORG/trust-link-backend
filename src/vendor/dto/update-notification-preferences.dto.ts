@@ -6,9 +6,11 @@ import {
   IsEnum,
   ArrayMinSize,
   ArrayMaxSize,
+  IsIn,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { VENDOR_WEBHOOK_EVENTS } from '../../vendor-webhooks/vendor-webhook.constants';
 
 enum NotificationChannel {
   EMAIL = 'EMAIL',
@@ -88,4 +90,10 @@ export class UpdateNotificationPreferencesDto {
   @IsString()
   @Transform(({ value }: { value: string }) => value?.trim())
   webhookSecret?: string;
+
+  @ApiPropertyOptional({ enum: VENDOR_WEBHOOK_EVENTS, isArray: true })
+  @IsOptional()
+  @IsArray()
+  @IsIn(VENDOR_WEBHOOK_EVENTS as unknown as string[], { each: true })
+  webhookEvents?: string[];
 }
