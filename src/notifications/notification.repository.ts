@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { type Notification, NotificationStatus, Prisma } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService, toEscrowRecord } from '../prisma/prisma.service';
+import type { EscrowRecord } from '../prisma/prisma.service';
 import {
   buildPaginatedEnvelope,
   type PaginatedEnvelope,
@@ -34,6 +35,17 @@ export type AdminNotificationItem = {
   providerMessageId: string | null;
   attemptCount: number;
   lastResponseCode: number | null;
+};
+
+
+export type RetryNotification = {
+  id: string;
+  status: NotificationStatus;
+  type: string;
+  channel: string;
+  recipientAddress: string;
+  message: string;
+  escrow: EscrowRecord;
 };
 
 export interface CreateNotificationInput {
@@ -218,6 +230,24 @@ export class NotificationRepository {
     ]);
 
     return buildPaginatedEnvelope(rows, total, page, limit);
+  }
+
+  /** Loads a failed notification and its escrow for an admin retry. */
+  async findByIdForRetry(id: string): Promise<RetryNotification | null> {
+    const row = await this.prisma.notification.findUnique({
+      where: { id },
+      include: { escrow: true },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      status: row.status,
+      type: row.type,
+      channel: row.channel,
+      recipientAddress: row.recipientAddress,
+      message: row.message,
+      escrow: toEscrowRecord(row.escrow),
+    };
   }
 
   /**
