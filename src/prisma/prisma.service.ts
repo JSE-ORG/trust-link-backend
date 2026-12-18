@@ -54,6 +54,7 @@ export interface EscrowRecord {
   /// Logistics carrier (e.g. "GIGL"); null means the default carrier.
   carrier: string | null;
   trackingCheckedAt?: Date | null;
+  lastNotifiedTrackingStatus?: string | null;
   shippedAt?: Date | null;
   deliveredAt: Date | null;
   deliveryRecordedAt: Date | null;

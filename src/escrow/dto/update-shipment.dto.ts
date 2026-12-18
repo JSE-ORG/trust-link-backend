@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsString,
   MaxLength,
   MinLength,
@@ -7,6 +8,7 @@ import {
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { SUPPORTED_CARRIERS } from '../../logistics/logistics-provider.registry';
 
 /**
  * Request body for marking an escrow as shipped. The vendor provides a
@@ -35,13 +37,17 @@ export class UpdateShipmentDto {
 
   @ApiPropertyOptional({
     description:
-      'Logistics carrier for this tracking ID (e.g. "GIGL"). When omitted the ' +
-      'carrier is auto-detected from the tracking ID format, falling back to GIGL.',
+      'Logistics carrier for this tracking ID. When omitted the carrier is ' +
+      'auto-detected from the tracking ID format, falling back to GIGL.',
+    enum: SUPPORTED_CARRIERS,
     example: 'GIGL',
   })
   @IsOptional()
   @IsString()
   @MaxLength(32, { message: 'Carrier must not exceed 32 characters' })
+  @IsIn(SUPPORTED_CARRIERS, {
+    message: `Carrier must be one of: ${SUPPORTED_CARRIERS.join(', ')}`,
+  })
   @Transform(({ value }: { value: string }) => value?.trim() || undefined)
   carrier?: string;
 }

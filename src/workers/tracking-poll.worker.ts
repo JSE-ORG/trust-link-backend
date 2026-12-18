@@ -226,6 +226,7 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
     carrier: string | null;
     contractEscrowId: bigint | null;
     vendorAddress: string;
+    lastNotifiedTrackingStatus?: string | null;
   }): Promise<void> {
     try {
       // The repository query already excludes these rows (#960); the guards
@@ -250,41 +251,47 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
         escrow.carrier,
         escrow.trackingId,
       );
-      if (status.status === 'DELAYED' && this.notificationsService) {
-        try {
-          const updated = await this.escrowRepository.findById(escrow.id);
-          if (updated) {
-            await this.notificationsService.notifyShipmentDelay(updated);
+      if (status.status === 'DELAYED' || status.status === 'EXCEPTION') {
+        if (
+          this.notificationsService &&
+          escrow.lastNotifiedTrackingStatus !== status.status
+        ) {
+          try {
+            const updated = await this.escrowRepository.findById(escrow.id);
+            if (updated) {
+              if (status.status === 'DELAYED') {
+                await this.notificationsService.notifyShipmentDelay(updated);
+              } else {
+                await this.notificationsService.notifyShipmentException(
+                  updated,
+                );
+              }
+              await this.escrowRepository.updateLastNotifiedTrackingStatus?.(
+                escrow.id,
+                status.status,
+              );
+            }
+          } catch (error) {
+            this.logger.error(
+              JSON.stringify({
+                msg:
+                  status.status === 'DELAYED'
+                    ? 'tracking_poll.delay_notification_failed'
+                    : 'tracking_poll.exception_notification_failed',
+                escrowId: escrow.id,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+              error instanceof Error ? error.stack : undefined,
+            );
           }
-        } catch (error) {
-          this.logger.error(
-            JSON.stringify({
-              msg: 'tracking_poll.delay_notification_failed',
-              escrowId: escrow.id,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-            error instanceof Error ? error.stack : undefined,
-          );
         }
         return;
       }
-      if (status.status === 'EXCEPTION' && this.notificationsService) {
-        try {
-          const updated = await this.escrowRepository.findById(escrow.id);
-          if (updated) {
-            await this.notificationsService.notifyShipmentException(updated);
-          }
-        } catch (error) {
-          this.logger.error(
-            JSON.stringify({
-              msg: 'tracking_poll.exception_notification_failed',
-              escrowId: escrow.id,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-            error instanceof Error ? error.stack : undefined,
-          );
-        }
-        return;
+      if (escrow.lastNotifiedTrackingStatus) {
+        await this.escrowRepository.updateLastNotifiedTrackingStatus?.(
+          escrow.id,
+          null,
+        );
       }
       if (status.status !== 'DELIVERED') {
         return;

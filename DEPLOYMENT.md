@@ -327,6 +327,7 @@ The following table lists all environment variables validated by `configValidati
 | `LOG_LEVEL` | `info` | No | Application log level (`trace` \| `debug` \| `info` \| `warn` \| `error` \| `fatal`). |
 | `REDIS_URL` | `—` | No | Redis connection URL for caching; caching disabled when unset. |
 | `ESCROW_CACHE_TTL_SECONDS` | `60` | No | Cache TTL for `GET /escrow/:id`, 1 to 60 seconds. Writes invalidate the entry immediately. |
+| `ANALYTICS_CACHE_TTL_SECONDS` | `60` | No | Cache TTL for `GET /vendor/analytics`, `GET /vendor/analytics/chart`, and `GET /admin/stats` (`1`–`3600` seconds). Uses Redis when `REDIS_URL` is configured or the in-memory fallback otherwise. |
 | `DB_POOL_CONNECTION_LIMIT` | `10` | No | Maximum number of Prisma/PostgreSQL pool connections. |
 | `DB_POOL_TIMEOUT_MS` | `10000` | No | Milliseconds to wait for a free database connection before timing out. |
 | `OTEL_ENABLED` | `true` | No | Enables OpenTelemetry tracing (`"true"` \| `"false"`). |

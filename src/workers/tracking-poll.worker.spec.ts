@@ -64,7 +64,9 @@ interface Harness {
     Pick<
       EscrowRepository,
       | 'findShippedWithTracking'
+      | 'findById'
       | 'markTrackingChecked'
+      | 'updateLastNotifiedTrackingStatus'
       | 'claimDelivery'
       | 'markDelivered'
       | 'clearDeliveryClaim'
@@ -74,14 +76,19 @@ interface Harness {
   contractService: jest.Mocked<Pick<ContractService, 'recordDelivery'>>;
   configService: jest.Mocked<Pick<ConfigService, 'get'>>;
   notificationsService: jest.Mocked<
-    Pick<NotificationsService, 'notifyDelivered'>
+    Pick<
+      NotificationsService,
+      'notifyDelivered' | 'notifyShipmentDelay' | 'notifyShipmentException'
+    >
   >;
 }
 
 function createHarness(): Harness {
   const escrowRepository: Harness['escrowRepository'] = {
     findShippedWithTracking: jest.fn().mockResolvedValue([]),
+    findById: jest.fn().mockResolvedValue(makeEscrow()),
     markTrackingChecked: jest.fn().mockResolvedValue(makeEscrow()),
+    updateLastNotifiedTrackingStatus: jest.fn().mockResolvedValue(makeEscrow()),
     claimDelivery: jest.fn().mockResolvedValue(makeEscrow()),
     markDelivered: jest.fn().mockResolvedValue(makeEscrow()),
     clearDeliveryClaim: jest.fn().mockResolvedValue(makeEscrow()),
@@ -105,6 +112,8 @@ function createHarness(): Harness {
 
   const notificationsService: Harness['notificationsService'] = {
     notifyDelivered: jest.fn().mockResolvedValue(undefined),
+    notifyShipmentDelay: jest.fn().mockResolvedValue(undefined),
+    notifyShipmentException: jest.fn().mockResolvedValue(undefined),
   };
 
   const worker = new TrackingPollWorker(
@@ -889,5 +898,97 @@ describe('TrackingPollWorker reentrancy guard (#840)', () => {
     await first;
 
     expect(h.escrowRepository.findShippedWithTracking).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TrackingPollWorker — delay and exception notification deduplication (issue #1292)', () => {
+  let h: Harness;
+
+  beforeEach(() => {
+    h = createHarness();
+  });
+
+  it('notifies once on first DELAYED poll and persists lastNotifiedTrackingStatus', async () => {
+    const escrow = makeEscrow({ lastNotifiedTrackingStatus: null });
+    h.escrowRepository.findShippedWithTracking.mockResolvedValue([escrow]);
+    h.escrowRepository.findById.mockResolvedValue(escrow);
+    h.logisticsRegistry.getStatus.mockResolvedValue({
+      status: 'DELAYED',
+      events: [],
+    });
+
+    await h.worker.run();
+
+    expect(h.notificationsService.notifyShipmentDelay).toHaveBeenCalledTimes(1);
+    expect(
+      h.escrowRepository.updateLastNotifiedTrackingStatus,
+    ).toHaveBeenCalledWith(escrow.id, 'DELAYED');
+  });
+
+  it('does not re-notify on repeat DELAYED poll even after worker restart', async () => {
+    const persisted = makeEscrow({ lastNotifiedTrackingStatus: 'DELAYED' });
+    const restarted = createHarness();
+    restarted.escrowRepository.findShippedWithTracking.mockResolvedValue([
+      persisted,
+    ]);
+    restarted.logisticsRegistry.getStatus.mockResolvedValue({
+      status: 'DELAYED',
+      events: [],
+    });
+
+    await restarted.worker.run();
+
+    expect(
+      restarted.notificationsService.notifyShipmentDelay,
+    ).not.toHaveBeenCalled();
+    expect(
+      restarted.escrowRepository.updateLastNotifiedTrackingStatus,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('notifies again when status changes from DELAYED to EXCEPTION', async () => {
+    const escrow = makeEscrow({ lastNotifiedTrackingStatus: 'DELAYED' });
+    h.escrowRepository.findShippedWithTracking.mockResolvedValue([escrow]);
+    h.escrowRepository.findById.mockResolvedValue(escrow);
+    h.logisticsRegistry.getStatus.mockResolvedValue({
+      status: 'EXCEPTION',
+      events: [],
+    });
+
+    await h.worker.run();
+
+    expect(
+      h.notificationsService.notifyShipmentException,
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      h.escrowRepository.updateLastNotifiedTrackingStatus,
+    ).toHaveBeenCalledWith(escrow.id, 'EXCEPTION');
+  });
+
+  it('clears lastNotifiedTrackingStatus when shipment returns to IN_TRANSIT and notifies on next DELAYED', async () => {
+    const delayed = makeEscrow({ lastNotifiedTrackingStatus: 'DELAYED' });
+    h.escrowRepository.findShippedWithTracking.mockResolvedValueOnce([delayed]);
+    h.logisticsRegistry.getStatus.mockResolvedValueOnce({
+      status: 'IN_TRANSIT',
+      events: [],
+    });
+
+    await h.worker.run();
+
+    expect(
+      h.escrowRepository.updateLastNotifiedTrackingStatus,
+    ).toHaveBeenCalledWith(delayed.id, null);
+
+    const cleared = makeEscrow({ lastNotifiedTrackingStatus: null });
+    h.escrowRepository.findShippedWithTracking.mockResolvedValueOnce([cleared]);
+    h.escrowRepository.findById.mockResolvedValueOnce(cleared);
+    h.logisticsRegistry.getStatus.mockResolvedValueOnce({
+      status: 'DELAYED',
+      events: [],
+    });
+
+    await h.worker.run();
+
+    expect(h.notificationsService.notifyShipmentDelay).toHaveBeenCalledTimes(1);
   });
 });

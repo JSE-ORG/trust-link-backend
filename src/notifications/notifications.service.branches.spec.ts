@@ -300,3 +300,85 @@ describe('NotificationsService.extractResponseCode', () => {
     expect(extract('error')).toBeNull();
   });
 });
+
+describe('NotificationsService — delay and exception opt-outs (issue #1292)', () => {
+  function makeServiceWithPrefs(prefs: {
+    notifyOnDelay: boolean;
+    notifyOnException: boolean;
+  }) {
+    const repo = makeNotificationRepo();
+    const sendGrid = { send: jest.fn().mockResolvedValue(undefined) };
+    const twilio = {
+      messages: { create: jest.fn().mockResolvedValue({ sid: 'SM1' }) },
+    };
+    const config = {
+      get: jest.fn((key: string) => {
+        if (key === 'SENDGRID_FROM_EMAIL') return 'noreply@trustlink.test';
+        if (key.startsWith('SENDGRID_TEMPLATE_')) {
+          return `d-${key.toLowerCase()}`;
+        }
+        if (key === 'TWILIO_FROM_NUMBER') return '+15550009999';
+        return undefined;
+      }),
+    };
+    const vendorProfiles = {
+      findByAddress: jest.fn().mockResolvedValue({
+        address: 'VENDOR',
+        email: 'vendor@example.com',
+        phone: '+15550001111',
+      }),
+      findNotificationPreferences: jest.fn().mockResolvedValue({
+        notificationChannels: ['EMAIL', 'SMS'],
+        notifyOnDelivery: true,
+        ...prefs,
+      }),
+    };
+    const svc = new NotificationsService(
+      repo,
+      sendGrid,
+      twilio,
+      config as never,
+      vendorProfiles as never,
+    );
+    return { svc, repo, sendGrid, twilio };
+  }
+
+  it('sends nothing on notifyShipmentDelay when notifyOnDelay is false', async () => {
+    const { svc, repo, sendGrid, twilio } = makeServiceWithPrefs({
+      notifyOnDelay: false,
+      notifyOnException: true,
+    });
+
+    await svc.notifyShipmentDelay(makeEscrow());
+
+    expect(sendGrid.send).not.toHaveBeenCalled();
+    expect(twilio.messages.create).not.toHaveBeenCalled();
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing on notifyShipmentException when notifyOnException is false', async () => {
+    const { svc, repo, sendGrid, twilio } = makeServiceWithPrefs({
+      notifyOnDelay: true,
+      notifyOnException: false,
+    });
+
+    await svc.notifyShipmentException(makeEscrow());
+
+    expect(sendGrid.send).not.toHaveBeenCalled();
+    expect(twilio.messages.create).not.toHaveBeenCalled();
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('dispatches when notifyOnDelay and notifyOnException are enabled', async () => {
+    const { svc, sendGrid, twilio } = makeServiceWithPrefs({
+      notifyOnDelay: true,
+      notifyOnException: true,
+    });
+
+    await svc.notifyShipmentDelay(makeEscrow());
+    await svc.notifyShipmentException(makeEscrow());
+
+    expect(sendGrid.send).toHaveBeenCalledTimes(2);
+    expect(twilio.messages.create).toHaveBeenCalledTimes(2);
+  });
+});

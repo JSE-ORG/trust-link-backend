@@ -46,7 +46,8 @@ model Escrow {
   /// Null on existing rows created before this column was added; callers
   /// treat null as the default carrier (GIGL).
   carrier                String?
-  trackingCheckedAt      DateTime?
+  trackingCheckedAt          DateTime?
+  lastNotifiedTrackingStatus String?
   shippedAt              DateTime?
   deliveredAt            DateTime?
   deliveryRecordedAt     DateTime?
