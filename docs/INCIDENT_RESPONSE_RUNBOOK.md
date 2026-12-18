@@ -180,9 +180,16 @@ curl -s http://localhost:3000/health
 
 If the backup is from an older schema version:
 
+The production image has no npm or Prisma CLI, so run migrations from a
+checkout of the matching release, with `DATABASE_URL` pointing at the
+restored database:
+
 ```bash
-docker compose exec app npx prisma migrate deploy
+npm ci
+npm run db:migrate
 ```
+
+Or run the `db-migrate.yml` workflow against that environment.
 
 ---
 
