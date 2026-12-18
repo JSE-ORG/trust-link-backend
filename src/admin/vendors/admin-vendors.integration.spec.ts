@@ -181,4 +181,75 @@ describe('AdminVendors Integration Test (#1152)', () => {
     expect(page2.data).toHaveLength(1);
     expect(page2.page).toBe(2);
   });
+
+  describe('sort and date filter (#1317)', () => {
+    const addresses = (page: { data: Array<{ address: string }> }) =>
+      page.data.map((v) => v.address);
+
+    it('sorts by createdAt, newest first by default', async () => {
+      expect(addresses(await controller.listVendors({}))).toEqual([
+        vendorC,
+        vendorB,
+        vendorA,
+      ]);
+      expect(
+        addresses(
+          await controller.listVendors({ sort: 'createdAt', order: 'asc' }),
+        ),
+      ).toEqual([vendorA, vendorB, vendorC]);
+    });
+
+    it('sorts by escrowCount in the database before paging', async () => {
+      expect(
+        addresses(await controller.listVendors({ sort: 'escrowCount' })),
+      ).toEqual([vendorA, vendorB, vendorC]);
+      expect(
+        addresses(
+          await controller.listVendors({ sort: 'escrowCount', order: 'asc' }),
+        ),
+      ).toEqual([vendorC, vendorB, vendorA]);
+
+      const second = await controller.listVendors({
+        sort: 'escrowCount',
+        page: 2,
+        limit: 1,
+      });
+      expect(addresses(second)).toEqual([vendorB]);
+      expect(second.total).toBe(3);
+    });
+
+    it('sorts by disputedCount, breaking ties by address', async () => {
+      expect(
+        addresses(await controller.listVendors({ sort: 'disputedCount' })),
+      ).toEqual([vendorA, vendorB, vendorC]);
+      expect(
+        addresses(
+          await controller.listVendors({
+            sort: 'disputedCount',
+            order: 'asc',
+          }),
+        ),
+      ).toEqual([vendorB, vendorC, vendorA]);
+    });
+
+    it('filters on the profile createdAt, with a date-only to covering the whole day', async () => {
+      const feb = await controller.listVendors({
+        from: '2026-02-01',
+        to: '2026-02-01',
+      });
+      expect(addresses(feb)).toEqual([vendorB]);
+      expect(feb.total).toBe(1);
+
+      const fromMid = await controller.listVendors({ from: '2026-02-15' });
+      expect(addresses(fromMid)).toEqual([vendorC]);
+
+      const upToFeb = await controller.listVendors({
+        to: '2026-02-01',
+        sort: 'createdAt',
+        order: 'asc',
+      });
+      expect(addresses(upToFeb)).toEqual([vendorA, vendorB]);
+      expect(upToFeb.total).toBe(2);
+    });
+  });
 });

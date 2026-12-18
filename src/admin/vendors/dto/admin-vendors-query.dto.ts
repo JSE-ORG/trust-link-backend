@@ -1,6 +1,15 @@
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
+import type { AdminVendorSort } from '../../../vendor/vendor-profile.repository';
 
 export class AdminVendorsQueryDto {
   @ApiPropertyOptional({
@@ -31,4 +40,40 @@ export class AdminVendorsQueryDto {
   @Min(1)
   @Max(100)
   limit?: number;
+
+  @ApiPropertyOptional({
+    description: 'Sort column. Defaults to createdAt.',
+    enum: ['createdAt', 'escrowCount', 'disputedCount'],
+    default: 'createdAt',
+  })
+  @IsOptional()
+  @IsIn(['createdAt', 'escrowCount', 'disputedCount'])
+  sort?: AdminVendorSort;
+
+  @ApiPropertyOptional({
+    description: 'Sort direction.',
+    enum: ['asc', 'desc'],
+    default: 'desc',
+  })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  order?: 'asc' | 'desc';
+
+  @ApiPropertyOptional({
+    description:
+      'Inclusive lower bound on the vendor profile createdAt (ISO 8601).',
+    example: '2026-01-01',
+  })
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Inclusive upper bound on the vendor profile createdAt (ISO 8601). A date-only value includes the whole UTC day.',
+    example: '2026-01-31',
+  })
+  @IsOptional()
+  @IsDateString()
+  to?: string;
 }
