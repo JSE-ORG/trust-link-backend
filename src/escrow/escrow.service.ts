@@ -21,6 +21,7 @@ import { CacheService } from '../cache/cache.service';
 import { ContractService } from '../stellar/contract.service';
 import { EscrowResponseDto } from './dto/escrow-response.dto';
 import { CreateEscrowDto } from './dto/create-escrow.dto';
+import { BuyerSummaryDto } from './dto/buyer-summary.dto';
 import { EvidenceUploadResponseDto } from './dto/evidence-upload.dto';
 import { EVIDENCE_FILE_EXTENSIONS } from './dto/evidence-upload-query.dto';
 import { S3PresignService } from '../common/services/s3-presign.service';
@@ -590,6 +591,18 @@ export class EscrowService {
           ),
         ),
     );
+  }
+
+  /** Returns state counts and currency totals for the authenticated buyer. */
+  async getBuyerSummary(buyerAddress: string): Promise<BuyerSummaryDto> {
+    const rows = await this.escrowRepository.getBuyerSummary(buyerAddress);
+    const countsByState: Record<string, number> = {};
+    const totalsByCurrency: Record<string, number> = {};
+    for (const row of rows) {
+      countsByState[row.state] = (countsByState[row.state] ?? 0) + row.count;
+      totalsByCurrency[row.currency] = (totalsByCurrency[row.currency] ?? 0) + row.total;
+    }
+    return { countsByState, totalsByCurrency };
   }
 
   /**
