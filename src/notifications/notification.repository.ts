@@ -5,6 +5,7 @@ import {
   buildPaginatedEnvelope,
   type PaginatedEnvelope,
 } from '../common/pagination/pagination.helper';
+import { resolveDateRange } from '../common/date-range';
 
 export type VendorNotificationHistoryItem = {
   id: string;
@@ -131,7 +132,7 @@ export class NotificationRepository {
    * Deletes finished (SENT or FAILED) notifications created before `before`
    * (issue #1296). PENDING rows are never touched: the retry queue still owns them.
    */
-  pruneFinishedOlderThan(before: Date) {
+  pruneFinishedOlderThan(before: Date): Promise<Prisma.BatchPayload> {
     return this.prisma.notification.deleteMany({
       where: {
         status: { in: ['SENT', 'FAILED'] },
@@ -151,6 +152,10 @@ export class NotificationRepository {
       limit?: number;
       status?: NotificationStatus;
       escrowId?: string;
+      type?: string;
+      channel?: string;
+      from?: string;
+      to?: string;
     },
   ): Promise<PaginatedEnvelope<VendorNotificationHistoryItem>> {
     const rawPage = query?.page;
@@ -179,6 +184,16 @@ export class NotificationRepository {
     }
     if (query?.escrowId) {
       where.escrowId = query.escrowId;
+    }
+    if (query?.type) {
+      where.type = query.type;
+    }
+    if (query?.channel) {
+      where.channel = query.channel;
+    }
+    const dateFilter = resolveDateRange(query?.from, query?.to);
+    if (dateFilter) {
+      where.createdAt = dateFilter;
     }
 
     const [rows, total] = await Promise.all([

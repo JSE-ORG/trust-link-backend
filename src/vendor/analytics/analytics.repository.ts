@@ -24,6 +24,14 @@ export interface ShippingAndDeliveryTimes {
   averageHoursToDeliver: number | null;
 }
 
+/** Escrow volume for one currency, matching the admin stats shape. */
+export interface VendorCurrencyVolume {
+  currency: string;
+  total: number;
+  count: number;
+  average: number;
+}
+
 /**
  * Repository owning all analytics database operations (R-DB-02, issue #942).
  *
@@ -154,6 +162,33 @@ export class AnalyticsRepository {
       _sum: { amount: true },
     });
     return groups;
+  }
+
+  /**
+   * Aggregates a vendor's escrow volume per currency in SQL, returning the
+   * exact decimal sum, count and average for each currency (issue #1307).
+   */
+  async getVolumeByCurrency(
+    vendorAddress: string,
+    createdAt?: { gte?: Date; lte?: Date; lt?: Date },
+  ): Promise<VendorCurrencyVolume[]> {
+    const groups = await this.prisma.escrow.groupBy({
+      by: ['currency'],
+      where: { vendorAddress, ...(createdAt ? { createdAt } : {}) },
+      _count: true,
+      _sum: { amount: true },
+    });
+
+    return groups.map((row) => {
+      const count = Number(row._count);
+      const total = row._sum?.amount ?? new Prisma.Decimal(0);
+      return {
+        currency: row.currency,
+        total: total.toNumber(),
+        count,
+        average: count > 0 ? total.div(count).toNumber() : 0,
+      };
+    });
   }
 
   /**

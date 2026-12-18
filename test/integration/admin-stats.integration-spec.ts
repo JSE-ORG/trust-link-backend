@@ -43,6 +43,7 @@ describe('Admin Stats (issue #639)', () => {
     vendorAddress?: string;
     amount?: number;
     currency?: string;
+    createdAt?: Date;
   }) {
     const vendorAddress = overrides?.vendorAddress ?? 'GVENDORSTATS001';
     await prisma.vendorProfile.upsert({
@@ -63,6 +64,7 @@ describe('Admin Stats (issue #639)', () => {
         buyerAddress: 'GBUYER001',
         vendorAddress,
         state: 'FUNDED',
+        ...(overrides?.createdAt ? { createdAt: overrides.createdAt } : {}),
       },
     });
   }
@@ -124,6 +126,94 @@ describe('Admin Stats (issue #639)', () => {
     expect(res.body.openDisputes).toBe(0);
     expect(res.body.averageEscrowAmount).toBe(0);
     expect(res.body.volumeByCurrency).toEqual([]);
+  });
+
+  // ── Optional createdAt range (#1315) ─────────────────────────────────────
+
+  describe('date range filters', () => {
+    const asAdmin = (path: string) =>
+      request(app.getHttpServer())
+        .get(path)
+        .set('Authorization', bearer(adminAddress, { role: 'admin' }));
+
+    it('filters escrow stats to the range and includes a date-only to day', async () => {
+      await seedEscrow({
+        vendorAddress: 'GVENDORSTATS001',
+        amount: 100,
+        createdAt: new Date('2026-10-01T00:00:00.000Z'),
+      });
+      await seedEscrow({
+        vendorAddress: 'GVENDORSTATS002',
+        amount: 50,
+        createdAt: new Date('2026-10-31T23:30:00.000Z'),
+      });
+      await seedEscrow({
+        vendorAddress: 'GVENDORSTATS003',
+        amount: 700,
+        createdAt: new Date('2026-09-30T23:59:59.000Z'),
+      });
+      await seedEscrow({
+        vendorAddress: 'GVENDORSTATS004',
+        amount: 900,
+        createdAt: new Date('2026-11-01T00:00:00.000Z'),
+      });
+
+      const res = await asAdmin(
+        '/admin/stats?from=2026-10-01&to=2026-10-31',
+      ).expect(200);
+
+      expect(res.body.totalEscrows).toBe(2);
+      expect(res.body.totalVolume).toBe(150);
+      expect(res.body.volumeByCurrency).toEqual([
+        { currency: 'USDC', total: 150, count: 2, average: 75 },
+      ]);
+      expect(res.body.escrowsByState).toEqual({ FUNDED: 2 });
+      expect(res.body.uniqueVendors).toBe(2);
+      expect(res.body.averageEscrowAmount).toBe(75);
+    });
+
+    it('keeps all-time totals when from/to are omitted', async () => {
+      await seedEscrow({
+        amount: 100,
+        createdAt: new Date('2026-10-01T00:00:00.000Z'),
+      });
+      await seedEscrow({
+        amount: 900,
+        createdAt: new Date('2026-11-01T00:00:00.000Z'),
+      });
+
+      const res = await asAdmin('/admin/stats').expect(200);
+
+      expect(res.body.totalEscrows).toBe(2);
+      expect(res.body.totalVolume).toBe(1000);
+    });
+
+    it('accepts a single from or to bound', async () => {
+      await seedEscrow({
+        amount: 100,
+        createdAt: new Date('2026-10-01T00:00:00.000Z'),
+      });
+      await seedEscrow({
+        amount: 200,
+        createdAt: new Date('2026-11-01T00:00:00.000Z'),
+      });
+
+      const fromOnly = await asAdmin('/admin/stats?from=2026-10-15').expect(
+        200,
+      );
+      expect(fromOnly.body.totalVolume).toBe(200);
+
+      const toOnly = await asAdmin('/admin/stats?to=2026-10-31').expect(200);
+      expect(toOnly.body.totalVolume).toBe(100);
+    });
+
+    it('returns 400 for a reversed range', async () => {
+      await asAdmin('/admin/stats?from=2026-11-01&to=2026-10-31').expect(400);
+    });
+
+    it('returns 400 for an invalid date', async () => {
+      await asAdmin('/admin/stats?from=not-a-date').expect(400);
+    });
   });
 
   // ── Authentication and authorisation ─────────────────────────────────────

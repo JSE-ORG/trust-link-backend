@@ -65,6 +65,7 @@ describe('AnalyticsController', () => {
           cancelledTransactions: 0,
           averageHoursToShip: null,
           averageHoursToDeliver: null,
+          volumeByCurrency: [],
         },
         channels: {
           email: { notificationsEnabled: false },

@@ -1,7 +1,34 @@
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsUUID,
+  Max,
+  Min,
+} from 'class-validator';
 import { NotificationStatus } from '@prisma/client';
+
+/** Delivery channels a notification can be sent through. */
+export enum NotificationChannelEnum {
+  EMAIL = 'EMAIL',
+  SMS = 'SMS',
+}
+
+/** Escrow event types a notification can describe. */
+export enum NotificationTypeEnum {
+  FUNDED = 'FUNDED',
+  SHIPPED = 'SHIPPED',
+  DELIVERED = 'DELIVERED',
+  DISPUTED = 'DISPUTED',
+  COMPLETED = 'COMPLETED',
+  REFUNDED = 'REFUNDED',
+  CANCELLED = 'CANCELLED',
+  DELAYED = 'DELAYED',
+  EXCEPTION = 'EXCEPTION',
+}
 
 export class VendorNotificationsQueryDto {
   @ApiPropertyOptional({ minimum: 1, default: 1, example: 1 })
@@ -31,4 +58,39 @@ export class VendorNotificationsQueryDto {
   @IsOptional()
   @IsUUID()
   escrowId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by notification type',
+    enum: NotificationTypeEnum,
+    example: 'DELIVERED',
+  })
+  @IsOptional()
+  @IsEnum(NotificationTypeEnum)
+  type?: NotificationTypeEnum;
+
+  @ApiPropertyOptional({
+    description: 'Filter by delivery channel',
+    enum: NotificationChannelEnum,
+    example: 'EMAIL',
+  })
+  @IsOptional()
+  @IsEnum(NotificationChannelEnum)
+  channel?: NotificationChannelEnum;
+
+  @ApiPropertyOptional({
+    description: 'Inclusive createdAt lower bound (ISO 8601).',
+    example: '2026-10-01',
+  })
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Inclusive createdAt upper bound (ISO 8601). A date-only value includes the whole day.',
+    example: '2026-10-31',
+  })
+  @IsOptional()
+  @IsDateString()
+  to?: string;
 }

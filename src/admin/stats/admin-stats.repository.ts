@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { DateRangeFilter } from '../../common/date-range';
 
 /** One row of the `escrow.groupBy({ by: ['state'] })` result. */
 export interface EscrowStateGroup {
@@ -52,30 +54,42 @@ export class AdminStatsRepository {
    * Runs the dashboard's aggregate queries in parallel and returns raw
    * shapes; the service composes them into the response DTO.
    */
-  async collectTotals(): Promise<AdminStatsTotals> {
+  async collectTotals(range?: DateRangeFilter): Promise<AdminStatsTotals> {
     type CountRow = [{ count: bigint }];
+    const where = range ? { createdAt: range } : undefined;
 
     const [aggregation, stateGroups, vendorCountRows, buyerCountRows] =
       await Promise.all([
         this.prisma.escrow.aggregate({
           _sum: { amount: true },
+          where,
         }),
         this.prisma.escrow.groupBy({
           by: ['state'],
           _count: true,
+          where,
         }),
         // COUNT(DISTINCT ...) in SQL — avoids transferring one row per escrow
         // just to count distinct addresses (issue #1055).
         this.prisma.$queryRaw<CountRow>`
           SELECT COUNT(DISTINCT "vendorAddress")::bigint AS count FROM "Escrow"
+          WHERE TRUE
+            ${range?.gte ? Prisma.sql`AND "createdAt" >= ${range.gte}` : Prisma.empty}
+            ${range?.lte ? Prisma.sql`AND "createdAt" <= ${range.lte}` : Prisma.empty}
+            ${range?.lt ? Prisma.sql`AND "createdAt" < ${range.lt}` : Prisma.empty}
         `,
         this.prisma.$queryRaw<CountRow>`
           SELECT COUNT(DISTINCT "buyerAddress")::bigint AS count FROM "Escrow"
+          WHERE TRUE
+            ${range?.gte ? Prisma.sql`AND "createdAt" >= ${range.gte}` : Prisma.empty}
+            ${range?.lte ? Prisma.sql`AND "createdAt" <= ${range.lte}` : Prisma.empty}
+            ${range?.lt ? Prisma.sql`AND "createdAt" < ${range.lt}` : Prisma.empty}
         `,
       ]);
 
     const byCurrency = await this.prisma.escrow.groupBy({
       by: ['currency'],
+      where,
       _sum: { amount: true },
       _count: true,
     });

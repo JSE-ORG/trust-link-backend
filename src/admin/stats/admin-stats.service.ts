@@ -2,6 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { CacheService } from '../../cache/cache.service';
 import { ConfigService } from '../../config/config.service';
 import { DisputeStatusEnum } from '../../common/enums/escrow-state.enum';
+import { resolveDateRange } from '../../common/date-range';
 import { AdminStatsRepository, ChartInterval } from './admin-stats.repository';
 import { AdminStatsDto } from './dto/admin-stats.dto';
 import { AdminStatsChartBucketDto } from './dto/admin-stats-chart-bucket.dto';
@@ -30,15 +31,21 @@ export class AdminStatsService {
    * The queries live in {@link AdminStatsRepository} (R-DB-02, issue #846);
    * this composes them into the dashboard's response shape.
    */
-  async getStats(): Promise<AdminStatsDto> {
-    const cacheKey = 'admin:stats';
+  async getStats(range?: {
+    from?: string;
+    to?: string;
+  }): Promise<AdminStatsDto> {
+    const createdAtFilter = resolveDateRange(range?.from, range?.to);
+    const cacheKey = createdAtFilter
+      ? `admin:stats:${range?.from ?? ''}:${range?.to ?? ''}`
+      : 'admin:stats';
     const cached = await this.cache?.get<AdminStatsDto>(cacheKey);
     if (cached) {
       return cached;
     }
 
     const [totals, totalDisputes, openDisputes] = await Promise.all([
-      this.stats.collectTotals(),
+      this.stats.collectTotals(createdAtFilter),
       this.stats.countDisputes(),
       this.stats.countOpenDisputes(OPEN_DISPUTE_STATUSES),
     ]);
