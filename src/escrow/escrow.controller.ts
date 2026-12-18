@@ -115,7 +115,7 @@ export class EscrowController {
     @Body() dto: CreateEscrowDto,
     @CurrentUser() user: AuthUser,
     @Headers('idempotency-key') idempotencyKey?: string,
-  ) {
+  ): ReturnType<EscrowService['createIdempotent']> {
     if (!idempotencyKey || !isUUID(idempotencyKey)) {
       throw new BadRequestException(
         'Idempotency-Key header is required and must be a valid UUID',
@@ -174,7 +174,7 @@ export class EscrowController {
   evidenceUpload(
     @Query() query: EvidenceUploadQueryDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['generateEvidenceUploadUrl']> {
     return this.escrowService.generateEvidenceUploadUrl(
       user.address,
       query.fileName,
@@ -210,7 +210,9 @@ export class EscrowController {
     type: ErrorResponseDto,
   })
   @Get(':id')
-  getEscrow(@Param('id', ParseUUIDPipe) id: string) {
+  getEscrow(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): ReturnType<EscrowService['getPublicEscrow']> {
     return this.escrowService.getPublicEscrow(id);
   }
 
@@ -244,7 +246,9 @@ export class EscrowController {
   })
   @Get(':id/events')
   @Throttle({ default: { limit: 100, ttl: THROTTLE_WINDOW_MS } })
-  getEvents(@Param('id', ParseUUIDPipe) id: string) {
+  getEvents(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): ReturnType<EscrowService['getEvents']> {
     return this.escrowService.getEvents(id);
   }
 
@@ -279,7 +283,9 @@ export class EscrowController {
     type: ErrorResponseDto,
   })
   @Get(':id/tracking')
-  async getTracking(@Param('id', ParseUUIDPipe) id: string) {
+  async getTracking(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): ReturnType<EscrowService['getTracking']> {
     return this.escrowService.getTracking(id);
   }
 
@@ -343,7 +349,7 @@ export class EscrowController {
   updateBuyerContact(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateBuyerContactDto,
-  ) {
+  ): ReturnType<EscrowService['updateBuyerContact']> {
     return this.escrowService.updateBuyerContact(id, dto);
   }
 
@@ -410,7 +416,7 @@ export class EscrowController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateShipmentDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['handleShipment']> {
     return this.escrowService.handleShipment(
       id,
       user.address,
@@ -483,7 +489,7 @@ export class EscrowController {
   cancelEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelEscrow']> {
     return this.escrowService.cancelEscrow(
       id,
       user.address,
@@ -556,7 +562,7 @@ export class EscrowController {
   cancelPendingEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelPendingEscrow']> {
     return this.escrowService.cancelPendingEscrow(
       id,
       user.address,
@@ -627,7 +633,7 @@ export class EscrowController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: OpenDisputeDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<BuyerDisputeService['openDispute']> {
     return this.buyerDisputeService.openDispute(id, user.address, dto);
   }
 
@@ -680,7 +686,7 @@ export class EscrowController {
   getDispute(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<BuyerDisputeService['getDispute']> {
     return this.buyerDisputeService.getDispute(id, user.address);
   }
 }

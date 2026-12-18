@@ -98,7 +98,7 @@ export class FailedTransactionRepository {
   }
 
   /** Deletes only resolved DLQ records last updated before the retention cutoff. */
-  pruneResolvedOlderThan(before: Date) {
+  pruneResolvedOlderThan(before: Date): Promise<Prisma.BatchPayload> {
     return this.prisma.failedTransaction.deleteMany({
       where: {
         status: { in: ['REPLAYED', 'ABANDONED'] },

@@ -61,7 +61,10 @@ export class VendorProfileController {
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  create(@Body() dto: CreateVendorProfileDto, @CurrentUser() user: AuthUser) {
+  create(
+    @Body() dto: CreateVendorProfileDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<VendorProfileService['createProfile']> {
     return this.vendorProfileService.createProfile(user.address, dto);
   }
 
@@ -86,7 +89,9 @@ export class VendorProfileController {
   @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get()
-  get(@CurrentUser() user: AuthUser) {
+  get(
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<VendorProfileService['getProfile']> {
     return this.vendorProfileService.getProfile(user.address);
   }
 
@@ -114,7 +119,10 @@ export class VendorProfileController {
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Put()
   @HttpCode(HttpStatus.OK)
-  upsert(@Body() dto: CreateVendorProfileDto, @CurrentUser() user: AuthUser) {
+  upsert(
+    @Body() dto: CreateVendorProfileDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<VendorProfileService['upsertProfile']> {
     return this.vendorProfileService.upsertProfile(user.address, dto);
   }
 
@@ -140,7 +148,10 @@ export class VendorProfileController {
   @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Patch()
-  update(@Body() dto: UpdateVendorProfileDto, @CurrentUser() user: AuthUser) {
+  update(
+    @Body() dto: UpdateVendorProfileDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<VendorProfileService['updateProfile']> {
     return this.vendorProfileService.updateProfile(user.address, dto);
   }
 
@@ -163,7 +174,9 @@ export class VendorProfileController {
   @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('notifications')
-  getNotifications(@CurrentUser() user: AuthUser) {
+  getNotifications(
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<VendorProfileService['getNotificationPreferences']> {
     return this.vendorProfileService.getNotificationPreferences(user.address);
   }
 
@@ -193,7 +206,7 @@ export class VendorProfileController {
   updateNotifications(
     @Body() dto: UpdateNotificationPreferencesDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<VendorProfileService['updateNotificationPreferences']> {
     return this.vendorProfileService.updateNotificationPreferences(
       user.address,
       dto,
@@ -213,7 +226,7 @@ export class VendorProfileController {
   getNotificationHistory(
     @CurrentUser() user: AuthUser,
     @Query() query: VendorNotificationsQueryDto,
-  ) {
+  ): ReturnType<VendorProfileService['getNotificationHistory']> {
     return this.vendorProfileService.getNotificationHistory(
       user.address,
       query,

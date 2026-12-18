@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import type { ProviderCredential } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -13,7 +14,7 @@ export class ProviderCredentialRepository {
    * @param provider Provider name.
    * @returns Stored provider credential record or null if not found.
    */
-  findByProvider(provider: string) {
+  findByProvider(provider: string): Promise<ProviderCredential | null> {
     return (
       this.prisma?.providerCredential.findUnique({
         where: { provider },

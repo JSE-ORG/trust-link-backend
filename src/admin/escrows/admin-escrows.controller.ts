@@ -44,7 +44,9 @@ export class AdminEscrowsController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('escrows')
-  async list(@Query() query: AdminEscrowsQueryDto) {
+  async list(
+    @Query() query: AdminEscrowsQueryDto,
+  ): ReturnType<AdminEscrowsService['list']> {
     return this.adminEscrows.list(query);
   }
 
@@ -85,7 +87,9 @@ export class AdminEscrowsController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('escrows/:id')
-  async get(@Param('id', new ParseUUIDPipe()) id: string) {
+  async get(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): ReturnType<AdminEscrowsService['get']> {
     return this.adminEscrows.get(id);
   }
 }

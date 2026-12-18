@@ -174,7 +174,9 @@ export class Sep10Controller {
     description: 'Missing or invalid Stellar public key.',
   })
   @Get()
-  async challengeGet(@Query() query: ChallengeQueryDto) {
+  async challengeGet(
+    @Query() query: ChallengeQueryDto,
+  ): Promise<{ transaction: string }> {
     return {
       transaction: await this.sep10Service.buildChallenge(
         query.account,
@@ -201,7 +203,9 @@ export class Sep10Controller {
   @ApiResponse({ status: 400, description: 'Invalid public key.' })
   @Post('challenge')
   @HttpCode(HttpStatus.OK)
-  async challengePost(@Body() dto: ChallengeRequestDto) {
+  async challengePost(
+    @Body() dto: ChallengeRequestDto,
+  ): Promise<{ transaction: string; network_passphrase: string }> {
     return {
       transaction: await this.sep10Service.buildChallenge(
         dto.publicKey,
@@ -231,7 +235,9 @@ export class Sep10Controller {
   })
   @ApiResponse({ status: 401, description: 'Signature verification failed.' })
   @Post()
-  async verify(@Body() dto: VerifyChallengeDto) {
+  async verify(
+    @Body() dto: VerifyChallengeDto,
+  ): Promise<{ token: string; refreshToken: string }> {
     return await this.sep10Service.verifyAndIssueToken(dto.transaction);
   }
 
@@ -254,7 +260,9 @@ export class Sep10Controller {
   })
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(@Body() dto: RefreshTokenDto) {
+  async refresh(
+    @Body() dto: RefreshTokenDto,
+  ): Promise<{ token: string; refreshToken: string }> {
     return await this.sep10Service.rotateRefreshToken(dto.refreshToken);
   }
 }

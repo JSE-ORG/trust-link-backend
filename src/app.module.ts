@@ -127,7 +127,7 @@ export class AppModule implements NestModule {
    *
    * @param consumer Middleware consumer to bind pipeline middleware.
    */
-  configure(consumer: MiddlewareConsumer) {
+  configure(consumer: MiddlewareConsumer): void {
     consumer
       .apply(
         RequestIdMiddleware,

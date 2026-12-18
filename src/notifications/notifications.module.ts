@@ -17,7 +17,9 @@ const logger = new Logger('NotificationsModule');
  * otherwise logs a startup warning and returns undefined so NotificationsService
  * falls back to its built-in no-op client.
  */
-export function createSendGridClient(config: ConfigService) {
+export function createSendGridClient(
+  config: ConfigService,
+): MailService | undefined {
   const apiKey = config.get('SENDGRID_API_KEY');
   if (!apiKey) {
     logger.warn(
@@ -35,7 +37,9 @@ export function createSendGridClient(config: ConfigService) {
  * TWILIO_AUTH_TOKEN are configured, otherwise logs a startup warning and
  * returns undefined so NotificationsService falls back to its no-op client.
  */
-export function createTwilioClient(config: ConfigService) {
+export function createTwilioClient(
+  config: ConfigService,
+): ReturnType<typeof twilio> | undefined {
   const accountSid = config.get('TWILIO_ACCOUNT_SID');
   const authToken = config.get('TWILIO_AUTH_TOKEN');
   if (!accountSid || !authToken) {

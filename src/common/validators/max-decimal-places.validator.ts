@@ -61,7 +61,7 @@ export class MaxDecimalPlacesConstraint implements ValidatorConstraintInterface 
 export function MaxDecimalPlaces(
   maxPlaces: number,
   validationOptions?: ValidationOptions,
-) {
+): (object: object, propertyName: string) => void {
   return function (object: object, propertyName: string) {
     registerDecorator({
       target: object.constructor,

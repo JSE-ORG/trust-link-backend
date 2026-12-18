@@ -1,7 +1,39 @@
 import { Injectable } from '@nestjs/common';
-import { NotificationStatus, Prisma } from '@prisma/client';
+import { type Notification, NotificationStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { buildPaginatedEnvelope } from '../common/pagination/pagination.helper';
+import {
+  buildPaginatedEnvelope,
+  type PaginatedEnvelope,
+} from '../common/pagination/pagination.helper';
+
+export type VendorNotificationHistoryItem = {
+  id: string;
+  createdAt: Date;
+  escrowId: string;
+  type: string;
+  channel: string;
+  status: NotificationStatus;
+  sentAt: Date | null;
+  failedAt: Date | null;
+  attemptCount: number;
+};
+
+export type AdminNotificationItem = {
+  id: string;
+  createdAt: Date;
+  updatedAt: Date;
+  escrowId: string;
+  type: string;
+  channel: string;
+  status: NotificationStatus;
+  retryCount: number;
+  sentAt: Date | null;
+  failedAt: Date | null;
+  lastError: string | null;
+  providerMessageId: string | null;
+  attemptCount: number;
+  lastResponseCode: number | null;
+};
 
 export interface CreateNotificationInput {
   escrowId: string;
@@ -33,7 +65,7 @@ export class NotificationRepository {
    * (successfully or not). `providerMessageId` / `lastResponseCode` are the
    * provider's own identifiers, nullable when the call never got that far.
    */
-  create(input: CreateNotificationInput) {
+  create(input: CreateNotificationInput): Promise<Notification> {
     return this.prisma.notification.create({
       data: {
         escrowId: input.escrowId,
@@ -52,7 +84,7 @@ export class NotificationRepository {
    * Marks a notification delivered, stamping `sentAt` and recording how many
    * retries it took (0 when the first attempt succeeded).
    */
-  markSent(id: string, retryCount: number) {
+  markSent(id: string, retryCount: number): Promise<Notification> {
     return this.prisma.notification.update({
       where: { id },
       data: {
@@ -68,7 +100,11 @@ export class NotificationRepository {
    * whatever status it had so the retry queue can pick it back up, and
    * `retryCount` / `lastError` explain what happened.
    */
-  markAttemptFailed(id: string, retryCount: number, lastError: string) {
+  markAttemptFailed(
+    id: string,
+    retryCount: number,
+    lastError: string,
+  ): Promise<Notification> {
     return this.prisma.notification.update({
       where: { id },
       data: {
@@ -82,7 +118,7 @@ export class NotificationRepository {
   /**
    * Marks a notification terminally `FAILED` — the retry budget is spent.
    */
-  markFailed(id: string) {
+  markFailed(id: string): Promise<Notification> {
     return this.prisma.notification.update({
       where: { id },
       data: {
@@ -103,7 +139,7 @@ export class NotificationRepository {
       status?: NotificationStatus;
       escrowId?: string;
     },
-  ) {
+  ): Promise<PaginatedEnvelope<VendorNotificationHistoryItem>> {
     const rawPage = query?.page;
     const rawLimit = query?.limit;
 
@@ -168,7 +204,7 @@ export class NotificationRepository {
     type?: string;
     from?: string;
     to?: string;
-  }) {
+  }): Promise<PaginatedEnvelope<AdminNotificationItem>> {
     const rawPage = query?.page;
     const rawLimit = query?.limit;
 
