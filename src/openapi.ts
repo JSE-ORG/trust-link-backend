@@ -1,5 +1,9 @@
 import type { INestApplication } from '@nestjs/common';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import {
+  DocumentBuilder,
+  type OpenAPIObject,
+  SwaggerModule,
+} from '@nestjs/swagger';
 import { API_DOCS_PATH } from './app.service';
 import { ErrorResponseDto } from './common/dto/error-response.dto';
 import { LivenessResponseDto } from './common/dto/liveness-response.dto';
@@ -26,7 +30,7 @@ export function setupOpenApiUi(
 }
 
 /** Builds the API contract shared by the Swagger UI and CI export. */
-export function createOpenApiDocument(app: INestApplication) {
+export function createOpenApiDocument(app: INestApplication): OpenAPIObject {
   const swaggerConfig = new DocumentBuilder()
     .setTitle('TrustLink API')
     .setDescription(

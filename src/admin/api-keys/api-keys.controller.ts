@@ -61,7 +61,7 @@ export class ApiKeysController {
   async rotateLogisticsKey(
     @Body() dto: RotateApiKeyDto,
     @CurrentUser() admin?: AuthUser,
-  ) {
+  ): Promise<{ message: string }> {
     // Always rotate to the submitted key, whether or not one was already set
     // (issue #498), and persist it outside process memory (issue #499).
     await this.logisticsService.rotateApiKey(dto.key);

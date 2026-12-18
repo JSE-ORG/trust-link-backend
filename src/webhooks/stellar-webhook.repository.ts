@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -66,7 +67,7 @@ export class StellarWebhookRepository {
    * Deletes processed webhook event rows older than `before` (issue #962).
    * The `@@index([processedAt])` on the model makes this a cheap index scan.
    */
-  async pruneOlderThan(before: Date) {
+  async pruneOlderThan(before: Date): Promise<Prisma.BatchPayload> {
     return this.prisma.processedWebhookEvent.deleteMany({
       where: { processedAt: { lt: before } },
     });

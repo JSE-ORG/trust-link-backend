@@ -42,7 +42,9 @@ export class AdminStatsController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('chart')
-  getChart(@Query() query: AdminChartQueryDto) {
+  getChart(
+    @Query() query: AdminChartQueryDto,
+  ): Promise<AdminStatsChartBucketDto[]> {
     return this.adminStatsService.getChart(query?.days);
   }
 
@@ -64,7 +66,7 @@ export class AdminStatsController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get()
-  getStats() {
+  getStats(): Promise<AdminStatsDto> {
     return this.adminStatsService.getStats();
   }
 }

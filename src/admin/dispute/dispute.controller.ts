@@ -60,7 +60,9 @@ export class DisputeController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('disputes')
-  async getDisputes(@Query() query: AdminDisputesQueryDto) {
+  async getDisputes(
+    @Query() query: AdminDisputesQueryDto,
+  ): ReturnType<DisputeService['getDisputes']> {
     return this.disputeService.getDisputes(query);
   }
 
@@ -95,7 +97,7 @@ export class DisputeController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ResolveDisputeDto,
     @CurrentUser() admin: AuthUser,
-  ) {
+  ): ReturnType<DisputeService['resolve']> {
     const result = await this.disputeService.resolve(id, dto.resolution);
     await this.auditLogService.append({
       action: 'DISPUTE_RESOLVED',
@@ -130,7 +132,7 @@ export class DisputeController {
   async exportAuditLog(
     @Query() query: AdminAuditLogQueryDto,
     @Res({ passthrough: true }) res: Response,
-  ) {
+  ): Promise<string> {
     const csv = await this.auditLogService.exportCsv(query);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader(
@@ -159,7 +161,9 @@ export class DisputeController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('audit-log')
-  async getAuditLog(@Query() query: AdminAuditLogQueryDto) {
+  async getAuditLog(
+    @Query() query: AdminAuditLogQueryDto,
+  ): ReturnType<AuditLogService['findAll']> {
     return this.auditLogService.findAll(query);
   }
 }

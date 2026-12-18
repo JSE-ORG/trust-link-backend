@@ -146,7 +146,9 @@ export class DlqController {
   @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get()
-  list(@Query() query: ListFailedTransactionsQueryDto) {
+  list(
+    @Query() query: ListFailedTransactionsQueryDto,
+  ): Promise<PaginatedFailedTransactions> {
     return this.dlq.list(query);
   }
 
@@ -158,7 +160,7 @@ export class DlqController {
   })
   @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
   @Get('summary')
-  summary() {
+  summary(): Promise<DlqSummary> {
     return this.dlq.summary();
   }
 
@@ -188,7 +190,9 @@ export class DlqController {
   @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
   @Get(':id')
-  detail(@Param('id', ParseUUIDPipe) id: string) {
+  detail(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<FailedTransactionRecord> {
     return this.dlq.get(id);
   }
 
@@ -232,7 +236,7 @@ export class DlqController {
   async replay(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() admin?: AuthUser,
-  ) {
+  ): Promise<FailedTransactionRecord> {
     const record = await this.dlq.get(id);
     const result = await this.dlq.replay(record.id, async (r) => {
       if (r.operation === 'submitAutoRelease' && r.escrowId) {
@@ -314,7 +318,7 @@ export class DlqController {
   async abandon(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() admin?: AuthUser,
-  ) {
+  ): Promise<FailedTransactionRecord> {
     const result = await this.dlq.abandon(id);
 
     // Issue #953: Audit abandon action

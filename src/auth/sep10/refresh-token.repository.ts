@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 /**
@@ -21,7 +22,7 @@ export class RefreshTokenRepository {
    * replayed, so keeping it serves no purpose. Unrevoked-but-expired rows are
    * also removed.
    */
-  deleteExpired(before: Date) {
+  deleteExpired(before: Date): Promise<Prisma.BatchPayload> {
     return this.prisma.refreshToken.deleteMany({
       where: { expiresAt: { lt: before } },
     });

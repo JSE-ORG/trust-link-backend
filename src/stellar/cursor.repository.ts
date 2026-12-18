@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Cursor } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -11,7 +12,7 @@ export class CursorRepository {
    * @param id Cursor identifier.
    * @returns Cursor record or null if not found.
    */
-  findById(id: string) {
+  findById(id: string): Promise<Cursor | null> {
     return this.prisma.cursor.findUnique({ where: { id } });
   }
 

@@ -49,7 +49,7 @@ export class BuyerEscrowController {
   async getEscrows(
     @Query() query: VendorEscrowsQueryDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['findBuyerEscrows']> {
     return this.escrowService.findBuyerEscrows(user.address, query);
   }
 

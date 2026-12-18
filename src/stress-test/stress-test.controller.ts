@@ -6,17 +6,20 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { THROTTLE_WINDOW_MS } from '../common/security/throttle.config';
+import type { PaginatedEnvelope } from '../common/pagination/pagination.helper';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../auth/auth-user';
 import { JwtGuard } from '../auth/guards/jwt.guard';
@@ -147,14 +150,25 @@ export class StressTestController {
   }
 
   @ApiOperation({ summary: 'List completed stress test runs' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'limit', required: false, example: 20 })
   @ApiResponse({
     status: 200,
-    description: 'Stress test history returned.',
-    type: [StressTestResultDto],
+    description: 'Paginated stress test history returned.',
   })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
   @Get()
-  listCompleted(): Promise<StressTestResult[]> {
-    return this.stressTestService.getCompletedTests();
+  listCompleted(
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ): Promise<PaginatedEnvelope<StressTestResult>> {
+    const parsedPage = page ? Number.parseInt(page, 10) : 1;
+    const parsedLimit = limit ? Number.parseInt(limit, 10) : 20;
+    return this.stressTestService.getCompletedTests(
+      Number.isFinite(parsedPage) ? parsedPage : 1,
+      Number.isFinite(parsedLimit) ? parsedLimit : 20,
+    );
   }
 
   @ApiOperation({ summary: 'Get a stress test run by id' })
@@ -165,6 +179,8 @@ export class StressTestController {
     type: StressTestResultDto,
   })
   @ApiResponse({ status: 404, description: 'Stress test not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
   @Get(':testId')
   async getTest(@Param('testId') testId: string): Promise<StressTestResult> {
     const result = await this.stressTestService.getTest(testId);

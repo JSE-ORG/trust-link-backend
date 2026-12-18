@@ -37,7 +37,9 @@ export class VendorAccountDetailsController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @ApiResponse({ status: 500, description: 'Internal server error.' })
   @Get()
-  async get(@CurrentUser() user: AuthUser) {
+  async get(
+    @CurrentUser() user: AuthUser,
+  ): Promise<VendorAccountDetailsResponseDto | null> {
     const details = await this.service.getDetails(user.address);
     if (!details) {
       return null;
@@ -67,7 +69,7 @@ export class VendorAccountDetailsController {
   async update(
     @Body() dto: UpdateVendorAccountDetailsDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): Promise<VendorAccountDetailsResponseDto> {
     const details = await this.service.upsertDetails(user.address, dto);
     return VendorAccountDetailsResponseDto.fromRecord(details);
   }

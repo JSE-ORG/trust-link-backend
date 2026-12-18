@@ -32,7 +32,9 @@ export class IsStellarAddressConstraint implements ValidatorConstraintInterface 
   }
 }
 
-export function IsStellarAddress(validationOptions?: ValidationOptions) {
+export function IsStellarAddress(
+  validationOptions?: ValidationOptions,
+): (object: object, propertyName: string) => void {
   return function (object: object, propertyName: string) {
     registerDecorator({
       target: object.constructor,

@@ -206,7 +206,7 @@ export class VendorProfileService {
   async getNotificationHistory(
     address: string,
     query?: VendorNotificationsQueryDto,
-  ) {
+  ): ReturnType<NotificationRepository['findVendorHistory']> {
     if (!this.notificationRepo) {
       throw new Error('NotificationRepository is not configured');
     }

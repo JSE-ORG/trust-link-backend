@@ -1,7 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
-import { Prisma } from '@prisma/client';
 import {
   StressTestConfigDto,
   VirtualProfile,
@@ -14,7 +13,13 @@ import {
   Alert,
 } from './interfaces/stress-test-result.interface';
 import { ConfigService } from '../config/config.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { StressTestRepository } from './stress-test.repository';
+import {
+  buildPaginatedEnvelope,
+  type PaginatedEnvelope,
+} from '../common/pagination/pagination.helper';
+
+const MAX_HISTORY_LIMIT = 100;
 
 @Injectable()
 export class StressTestService {
@@ -24,7 +29,7 @@ export class StressTestService {
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
-    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly repository?: StressTestRepository,
   ) {}
 
   /**
@@ -38,10 +43,8 @@ export class StressTestService {
    * `result.status` rather than relying on a thrown error.
    *
    * The run is registered in `activeTests` under a generated `testId` for
-   * its duration and removed on completion (success or failure), so
-   * {@link getActiveTest} / {@link getAllActiveTests} only ever see a run
-   * that is still in progress. State is per-process and in-memory — nothing
-   * is persisted and a restart loses in-flight runs.
+   * its duration, persisted to the stress-test history store on completion,
+   * and removed from `activeTests`.
    */
   async runStressTest(
     config: StressTestConfigDto,
@@ -107,27 +110,11 @@ export class StressTestService {
   }
 
   private async persistResult(result: StressTestResult): Promise<void> {
-    if (!this.prisma) {
+    if (!this.repository) {
       this.completedTests.set(result.testId, result);
       return;
     }
-    await this.prisma.stressTestRun.upsert({
-      where: { testId: result.testId },
-      create: {
-        testId: result.testId,
-        testName: result.testName,
-        status: result.status,
-        result: result as unknown as Prisma.InputJsonValue,
-        startedAt: new Date(result.startTime),
-        completedAt: result.endTime ? new Date(result.endTime) : null,
-      },
-      update: {
-        testName: result.testName,
-        status: result.status,
-        result: result as unknown as Prisma.InputJsonValue,
-        completedAt: result.endTime ? new Date(result.endTime) : null,
-      },
-    });
+    await this.repository.save(result);
   }
 
   private readonly completedTests = new Map<string, StressTestResult>();
@@ -382,13 +369,7 @@ export class StressTestService {
 
   /**
    * Returns the live {@link StressTestResult} for an **in-progress** run, or
-   * `undefined`.
-   *
-   * A run is only in `activeTests` while {@link runStressTest} is still
-   * executing it — a completed or failed run has already been removed, so
-   * this is not a way to fetch historical results (there is no history
-   * store). The returned object is the same reference `runStressTest` is
-   * mutating; read it, don't hold it.
+   * `undefined`. Use {@link getTest} to look up completed runs from history.
    */
   getActiveTest(testId: string): StressTestResult | undefined {
     return this.activeTests.get(testId);
@@ -396,12 +377,7 @@ export class StressTestService {
 
   /**
    * Returns a snapshot array of every stress-test run currently in progress
-   * on this process.
-   *
-   * Empty unless a `runStressTest` call is executing concurrently. Same
-   * caveats as {@link getActiveTest}: in-progress only, no history,
-   * per-process, and the entries are live references being mutated by the
-   * runner.
+   * on this process. Use {@link getCompletedTests} for persisted history.
    */
   getAllActiveTests(): StressTestResult[] {
     return Array.from(this.activeTests.values());
@@ -410,24 +386,36 @@ export class StressTestService {
   async getTest(testId: string): Promise<StressTestResult | undefined> {
     const active = this.activeTests.get(testId);
     if (active) return active;
-    if (!this.prisma) return this.completedTests.get(testId);
+    if (!this.repository) return this.completedTests.get(testId);
 
-    const row = await this.prisma.stressTestRun.findUnique({
-      where: { testId },
-    });
-    return row?.result as unknown as StressTestResult | undefined;
+    return this.repository.findByTestId(testId);
   }
 
-  async getCompletedTests(): Promise<StressTestResult[]> {
-    if (!this.prisma) {
-      return Array.from(this.completedTests.values()).sort(
+  async getCompletedTests(
+    page = 1,
+    limit = 20,
+  ): Promise<PaginatedEnvelope<StressTestResult>> {
+    const safePage = Math.max(1, Math.floor(page));
+    const safeLimit = Math.min(
+      MAX_HISTORY_LIMIT,
+      Math.max(1, Math.floor(limit)),
+    );
+    const skip = (safePage - 1) * safeLimit;
+
+    if (!this.repository) {
+      const all = Array.from(this.completedTests.values()).sort(
         (a, b) => b.startTime - a.startTime,
       );
+      return buildPaginatedEnvelope(
+        all.slice(skip, skip + safeLimit),
+        all.length,
+        safePage,
+        safeLimit,
+      );
     }
-    const rows = await this.prisma.stressTestRun.findMany({
-      orderBy: { createdAt: 'desc' },
-    });
-    return rows.map((row) => row.result as unknown as StressTestResult);
+
+    const { items, total } = await this.repository.findPage(skip, safeLimit);
+    return buildPaginatedEnvelope(items, total, safePage, safeLimit);
   }
 
   /**
@@ -436,6 +424,6 @@ export class StressTestService {
    * @returns Generated test identifier string.
    */
   generateTestId(): string {
-    return `test_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    return `test_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
   }
 }

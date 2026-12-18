@@ -34,7 +34,7 @@ export class VendorNotificationsController {
   getHistory(
     @CurrentUser() user: AuthUser,
     @Query() query: VendorNotificationsQueryDto,
-  ) {
+  ): ReturnType<VendorProfileService['getNotificationHistory']> {
     return this.vendorProfileService.getNotificationHistory(
       user.address,
       query,

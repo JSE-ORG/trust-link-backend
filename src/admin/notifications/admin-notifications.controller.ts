@@ -39,7 +39,9 @@ export class AdminNotificationsController {
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('notifications')
-  getNotifications(@Query() query: AdminNotificationsQueryDto) {
+  getNotifications(
+    @Query() query: AdminNotificationsQueryDto,
+  ): ReturnType<NotificationRepository['findAdminNotifications']> {
     return this.notificationRepo.findAdminNotifications(query);
   }
 }
