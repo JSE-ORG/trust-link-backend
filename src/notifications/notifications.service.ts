@@ -18,6 +18,7 @@ import { SENDGRID_CLIENT, TWILIO_CLIENT } from './notifications.tokens';
 import { decryptContact } from '../common/sanitization/contact-encryption.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor/vendor.constants';
+import { VendorWebhookService } from '../vendor-webhooks/vendor-webhook.service';
 
 interface SendGridClient {
   send(message: Record<string, unknown>): Promise<unknown>;
@@ -103,6 +104,8 @@ export class NotificationsService implements OnModuleInit {
     private readonly vendorProfiles?: VendorProfileRepository,
     @Optional()
     private readonly tracing?: TracingService,
+    @Optional()
+    private readonly vendorWebhooks?: VendorWebhookService,
   ) {}
 
   /**
@@ -413,6 +416,10 @@ export class NotificationsService implements OnModuleInit {
     if (type === 'EXCEPTION' && prefs?.notifyOnException === false) {
       return;
     }
+
+    await this.vendorWebhooks?.dispatch(type, escrow).catch((error) =>
+      this.logger.error(`Vendor webhook dispatch failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
 
     const channels = prefs?.notificationChannels ?? [
       ...DEFAULT_NOTIFICATION_CHANNELS,
