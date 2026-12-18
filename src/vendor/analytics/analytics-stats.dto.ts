@@ -1,5 +1,20 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+/** Escrow volume for one currency (same shape as admin stats). */
+export class VendorCurrencyVolumeDto {
+  @ApiProperty({ example: 'USDC' })
+  currency!: string;
+
+  @ApiProperty({ example: 2450.5 })
+  total!: number;
+
+  @ApiProperty({ example: 12 })
+  count!: number;
+
+  @ApiProperty({ example: 204.21 })
+  average!: number;
+}
+
 /**
  * Aggregate transaction statistics for the authenticated vendor,
  * including volume, counts, rates, and averages.
@@ -24,6 +39,14 @@ export class TransactionStatsDto {
     example: 487,
   })
   totalTransactions!: number;
+
+  @ApiProperty({
+    description:
+      'Total, count and average volume per currency. totalVolume and averageTransactionValue still sum across currencies.',
+    type: [VendorCurrencyVolumeDto],
+    example: [{ currency: 'USDC', total: 2450.5, count: 12, average: 204.21 }],
+  })
+  volumeByCurrency!: VendorCurrencyVolumeDto[];
 
   @ApiProperty({
     description:

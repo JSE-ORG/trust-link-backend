@@ -908,7 +908,7 @@ describe('AnalyticsService.getTransactionStats aggregation (#843)', () => {
     const result = await service.getTransactionStats(VENDOR);
 
     // The stats path must not pull the vendor's escrows into memory.
-    expect(groupBySpy).toHaveBeenCalledTimes(1);
+    expect(groupBySpy).toHaveBeenCalledTimes(2);
     expect(findManySpy).not.toHaveBeenCalled();
     expect(result.stats.totalTransactions).toBe(2);
   });
@@ -976,6 +976,7 @@ describe('AnalyticsService.getTransactionStats aggregation (#843)', () => {
         'disputeRate',
         'totalTransactions',
         'totalVolume',
+        'volumeByCurrency',
       ].sort(),
     );
   });

@@ -48,6 +48,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToShip: null,
         averageHoursToDeliver: null,
       }),
+      getVolumeByCurrency: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -64,6 +65,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToShip: null,
         averageHoursToDeliver: null,
       }),
+      getVolumeByCurrency: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -92,6 +94,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToShip: null,
         averageHoursToDeliver: null,
       }),
+      getVolumeByCurrency: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -107,6 +110,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToShip: 4.5,
         averageHoursToDeliver: 12.3,
       }),
+      getVolumeByCurrency: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -135,6 +139,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToShip: null,
         averageHoursToDeliver: null,
       }),
+      getVolumeByCurrency: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 

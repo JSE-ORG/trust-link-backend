@@ -51,13 +51,14 @@ describe('GET /vendor/analytics (issue #289)', () => {
     amount: number | string,
     state: EscrowState = 'FUNDED',
     createdAt?: Date,
+    currency = 'USDC',
   ): Promise<void> {
     await prisma.escrow.create({
       data: {
         itemName: 'Test item',
         itemRef: `ref-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         amount,
-        currency: 'USDC',
+        currency,
         buyerAddress: BUYER,
         vendorAddress,
         state,
@@ -160,6 +161,27 @@ describe('GET /vendor/analytics (issue #289)', () => {
 
     expect(res.body.stats.totalVolume).toBeCloseTo(400.5, 2);
     expect(res.body.stats.averageTransactionValue).toBeCloseTo(400.5 / 3, 2);
+  });
+
+  it('reports volume per currency without changing the summed totalVolume', async () => {
+    await seedEscrow(VENDOR_A, 10, 'COMPLETED', undefined, 'USDC');
+    await seedEscrow(VENDOR_A, 10, 'COMPLETED', undefined, 'XLM');
+
+    const res = await request(app.getHttpServer())
+      .get('/vendor/analytics')
+      .set('Authorization', AUTH_A)
+      .expect(200);
+
+    // Existing fields keep summing across currencies; the frontend reads them.
+    expect(res.body.stats.totalVolume).toBe(20);
+    const byCurrency = [...res.body.stats.volumeByCurrency].sort(
+      (a: { currency: string }, b: { currency: string }) =>
+        a.currency.localeCompare(b.currency),
+    );
+    expect(byCurrency).toEqual([
+      { currency: 'USDC', total: 10, count: 1, average: 10 },
+      { currency: 'XLM', total: 10, count: 1, average: 10 },
+    ]);
   });
 
   it('computes active and completed transaction counts correctly', async () => {
@@ -327,6 +349,7 @@ describe('GET /vendor/analytics (issue #289)', () => {
         'disputeRate',
         'totalTransactions',
         'totalVolume',
+        'volumeByCurrency',
       ].sort(),
     );
     expect(res.body.stats.totalTransactions).toBe(3);

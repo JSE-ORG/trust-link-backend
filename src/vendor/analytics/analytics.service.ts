@@ -315,16 +315,18 @@ export class AnalyticsService {
               : {}),
           }
         : undefined;
-    const [groups, speedStats, notificationChannels] = await Promise.all([
-      // One row per state, with the count and the exact `numeric` sum for that
-      // state. Uses the composite index on (vendorAddress, state).
-      this.repository.getEscrowStateGroups(vendorAddress, createdAtRange),
-      this.repository.getAverageShippingAndDeliveryTimes(
-        vendorAddress,
-        createdAtRange,
-      ),
-      this.repository.findNotificationChannels(vendorAddress),
-    ]);
+    const [groups, speedStats, notificationChannels, volumeByCurrency] =
+      await Promise.all([
+        // One row per state, with the count and the exact `numeric` sum for that
+        // state. Uses the composite index on (vendorAddress, state).
+        this.repository.getEscrowStateGroups(vendorAddress, createdAtRange),
+        this.repository.getAverageShippingAndDeliveryTimes(
+          vendorAddress,
+          createdAtRange,
+        ),
+        this.repository.findNotificationChannels(vendorAddress),
+        this.repository.getVolumeByCurrency(vendorAddress, createdAtRange),
+      ]);
 
     // Active states: CREATED, FUNDED, SHIPPED, DELIVERED
     const activeStates = new Set(['CREATED', 'FUNDED', 'SHIPPED', 'DELIVERED']);
@@ -384,6 +386,7 @@ export class AnalyticsService {
       cancelledTransactions,
       averageHoursToShip: speedStats.averageHoursToShip,
       averageHoursToDeliver: speedStats.averageHoursToDeliver,
+      volumeByCurrency,
     };
 
     // Calculate rates

@@ -46,6 +46,28 @@ describe('AdminStatsService caching (issue #1294)', () => {
     expect(repo.countOpenDisputes).toHaveBeenCalledTimes(1);
   });
 
+  it('does not share getStats cache entries across date ranges', async () => {
+    const repo = makeRepo();
+    const service = new AdminStatsService(repo, cache);
+
+    await service.getStats({ from: '2026-10-01', to: '2026-10-31' });
+    await service.getStats({ from: '2026-10-01', to: '2026-11-30' });
+    await service.getStats({ from: '2026-10-01', to: '2026-10-31' });
+    await service.getStats();
+
+    expect(repo.collectTotals).toHaveBeenCalledTimes(3);
+  });
+
+  it('propagates a reversed date range as 400 before querying', async () => {
+    const repo = makeRepo();
+    const service = new AdminStatsService(repo, cache);
+
+    await expect(
+      service.getStats({ from: '2026-11-01', to: '2026-10-31' }),
+    ).rejects.toThrow('from must not be after to');
+    expect(repo.collectTotals).not.toHaveBeenCalled();
+  });
+
   it('serves a second getChart call within TTL without querying and isolates different params', async () => {
     const repo = makeRepo();
     const service = new AdminStatsService(repo, cache);

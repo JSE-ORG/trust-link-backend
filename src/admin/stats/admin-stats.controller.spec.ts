@@ -26,10 +26,11 @@ describe('AdminStatsController', () => {
 
   it('returns the stats service result unchanged', async () => {
     const expected = { totalEscrows: 12, totalVolume: 3500 };
+    const query = { from: '2026-10-01', to: '2026-10-31' };
     adminStatsService.getStats.mockResolvedValue(expected as never);
 
-    await expect(controller.getStats()).resolves.toBe(expected);
-    expect(adminStatsService.getStats).toHaveBeenCalledWith();
+    await expect(controller.getStats(query)).resolves.toBe(expected);
+    expect(adminStatsService.getStats).toHaveBeenCalledWith(query);
   });
 
   it('returns the chart service result unchanged', async () => {
