@@ -10,10 +10,18 @@ import { AdminVendorsController } from './admin-vendors.controller';
 
 describe('AdminVendorsController (#1152)', () => {
   const vendorProfileRepository: jest.Mocked<
-    Pick<VendorProfileRepository, 'listVendorsForAdmin' | 'findByAddress'>
+    Pick<
+      VendorProfileRepository,
+      | 'listVendorsForAdmin'
+      | 'findByAddress'
+      | 'exportVendorsForAdmin'
+      | 'findAdminVendorDetails'
+    >
   > = {
     listVendorsForAdmin: jest.fn(),
     findByAddress: jest.fn(),
+    exportVendorsForAdmin: jest.fn(),
+    findAdminVendorDetails: jest.fn(),
   };
   const analyticsService = {
     getTransactionStats: jest.fn(),
@@ -123,5 +131,89 @@ describe('AdminVendorsController (#1152)', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(analyticsService.getTransactionStats).not.toHaveBeenCalled();
     });
+  });
+
+  it('exports matching vendors as CSV without paging the list', async () => {
+    vendorProfileRepository.exportVendorsForAdmin.mockResolvedValue([
+      {
+        address: 'GADDRESS',
+        businessName: '=SUM(1,1)',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        escrowCount: 1,
+        completedCount: 1,
+        disputedCount: 0,
+      },
+    ]);
+
+    const query = {
+      search: 'Acme',
+      sort: 'createdAt' as const,
+      order: 'asc' as const,
+      from: '2026-01-01',
+      to: '2026-01-31',
+      page: 5,
+      limit: 10,
+    };
+    const result = await controller.exportVendors(query);
+
+    expect(vendorProfileRepository.exportVendorsForAdmin).toHaveBeenCalledWith(
+      query,
+    );
+    expect(result).toContain('"\'=SUM(1,1)"');
+  });
+
+  it('rejects malformed Stellar addresses before looking up a vendor', async () => {
+    await expect(
+      controller.getVendorDetails('invalid-address'),
+    ).rejects.toThrow(BadRequestException);
+    expect(
+      vendorProfileRepository.findAdminVendorDetails,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('returns the admin vendor detail projection', async () => {
+    const details = {
+      profile: {
+        address: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+        businessName: 'Acme Corp',
+        email: 'admin@example.test',
+        phone: '+1234567890',
+        description: 'Vendor',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+      },
+      notificationPreferences: {
+        notifyOnDelivery: true,
+        notifyOnDelay: true,
+        notifyOnException: true,
+        notificationChannels: ['EMAIL'],
+        webhookUrl: null,
+        enableTracking: true,
+        delayThresholdHours: 24,
+        deliveryConfirmation: true,
+        trackingHistoryRetentionDays: 90,
+      },
+      escrowCount: 5,
+      completedCount: 4,
+      disputedCount: 1,
+    };
+    vendorProfileRepository.findAdminVendorDetails.mockResolvedValue(details);
+
+    await expect(
+      controller.getVendorDetails(details.profile.address),
+    ).resolves.toEqual(details);
+    expect(vendorProfileRepository.findAdminVendorDetails).toHaveBeenCalledWith(
+      details.profile.address,
+    );
+  });
+
+  it('returns 404 for an unknown valid Stellar address', async () => {
+    vendorProfileRepository.findAdminVendorDetails.mockResolvedValue(null);
+
+    await expect(
+      controller.getVendorDetails(
+        'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+      ),
+    ).rejects.toThrow(NotFoundException);
   });
 });

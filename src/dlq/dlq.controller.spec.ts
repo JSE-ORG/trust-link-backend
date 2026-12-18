@@ -42,6 +42,7 @@ describe('DlqController', () => {
   ) => {
     const dlq = {
       list: jest.fn(),
+      exportCsv: jest.fn(),
       get: jest.fn(),
       abandon: jest.fn(),
       replay: jest.fn(),
@@ -342,6 +343,59 @@ describe('DlqController', () => {
 
       expect(dlq.list).toHaveBeenCalledWith(query);
       expect(result).toEqual(emptyPaginated);
+    });
+  });
+
+  describe('GET /admin/dlq/export', () => {
+    it('passes filters to the export and audits the admin and filters', async () => {
+      const { controller, dlq, auditLog } = await buildController(
+        'GAUTORELEASESOURCEADDRESS0000000000000000000000000000',
+      );
+      const query = Object.assign(new ListFailedTransactionsQueryDto(), {
+        status: 'PENDING_REVIEW',
+        operation: 'submitAutoRelease',
+        escrowId: 'escrow-123',
+        from: '2026-01-01',
+        to: '2026-01-31',
+      });
+      dlq.exportCsv.mockResolvedValue('id,operation\r\n');
+
+      await expect(
+        controller.exportCsv(query, {
+          address: 'GADMINADDRESS00000000000000000000000000000000000000',
+        }),
+      ).resolves.toBe('id,operation\r\n');
+
+      expect(dlq.exportCsv).toHaveBeenCalledWith(query);
+      expect(auditLog.append).toHaveBeenCalledWith({
+        action: 'DLQ_EXPORTED',
+        adminAddress: 'GADMINADDRESS00000000000000000000000000000000000000',
+        entityType: 'failed_transaction',
+        entityId: 'export',
+        details: {
+          filters: {
+            status: 'PENDING_REVIEW',
+            operation: 'submitAutoRelease',
+            escrowId: 'escrow-123',
+            from: '2026-01-01',
+            to: '2026-01-31',
+          },
+        },
+      });
+    });
+
+    it('does not report a successful export if auditing fails', async () => {
+      const { controller, dlq, auditLog } = await buildController(
+        'GAUTORELEASESOURCEADDRESS0000000000000000000000000000',
+      );
+      dlq.exportCsv.mockResolvedValue('id,operation\r\n');
+      auditLog.append.mockRejectedValue(new Error('audit unavailable'));
+
+      await expect(
+        controller.exportCsv(new ListFailedTransactionsQueryDto(), {
+          address: 'GADMINADDRESS00000000000000000000000000000000000000',
+        }),
+      ).rejects.toThrow('audit unavailable');
     });
   });
 

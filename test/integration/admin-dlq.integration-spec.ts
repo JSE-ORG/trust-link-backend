@@ -242,6 +242,64 @@ describe('Admin DLQ Operations (issue #297)', () => {
     });
   });
 
+  describe('GET /admin/dlq/export', () => {
+    it('exports filtered CSV rows without ledger payloads and audits the export', async () => {
+      const match = await prisma.failedTransaction.create({
+        data: {
+          operation: 'recordDelivery',
+          escrowId: 'escrow-export-001',
+          errorMessage: '=HYPERLINK("https://example.test")',
+          ledgerFeedback: { resultXdr: 'PRIVATE-PAYLOAD' },
+          status: 'PENDING_REVIEW',
+          attempts: 2,
+          createdAt: new Date('2026-05-10T12:00:00.000Z'),
+        },
+      });
+      await seedDlqEntry({ operation: 'submitAutoRelease' });
+
+      const response = await request(httpServer())
+        .get('/admin/dlq/export')
+        .set('Authorization', `Bearer ${adminJwt()}`)
+        .query({
+          operation: 'recordDelivery',
+          from: '2026-05-10',
+          to: '2026-05-10',
+        })
+        .expect(200);
+
+      expect(response.headers['content-type']).toContain('text/csv');
+      expect(response.headers['content-disposition']).toContain(
+        'attachment; filename="dlq.csv"',
+      );
+      expect(response.text).toContain(
+        'id,operation,escrowId,status,attempts,errorMessage,createdAt,updatedAt,reviewedAt,replayedAt',
+      );
+      expect(response.text).toContain(match.id);
+      expect(response.text).toContain(
+        '"\'=HYPERLINK(""https://example.test"")"',
+      );
+      expect(response.text).not.toContain('PRIVATE-PAYLOAD');
+      expect(response.text).not.toContain('submitAutoRelease');
+
+      const auditEntries = await prisma.auditLog.findMany({
+        where: { action: 'DLQ_EXPORTED' },
+      });
+      expect(auditEntries).toHaveLength(1);
+      expect(auditEntries[0]).toMatchObject({
+        adminAddress,
+        entityType: 'failed_transaction',
+        entityId: 'export',
+        details: {
+          filters: {
+            operation: 'recordDelivery',
+            from: '2026-05-10',
+            to: '2026-05-10',
+          },
+        },
+      });
+    });
+  });
+
   describe('POST /admin/dlq/:id/replay', () => {
     it('replays a submitAutoRelease operation', async () => {
       // Replay translates the DLQ record's backend UUID to the contract's own

@@ -131,7 +131,7 @@ export class NotificationRepository {
    * Deletes finished (SENT or FAILED) notifications created before `before`
    * (issue #1296). PENDING rows are never touched: the retry queue still owns them.
    */
-  pruneFinishedOlderThan(before: Date) {
+  pruneFinishedOlderThan(before: Date): Promise<Prisma.BatchPayload> {
     return this.prisma.notification.deleteMany({
       where: {
         status: { in: ['SENT', 'FAILED'] },
@@ -250,7 +250,13 @@ export class NotificationRepository {
       dateFilter.gte = new Date(query.from);
     }
     if (query?.to) {
-      dateFilter.lte = new Date(query.to);
+      const to = new Date(query.to);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) {
+        to.setUTCDate(to.getUTCDate() + 1);
+        dateFilter.lt = to;
+      } else {
+        dateFilter.lte = to;
+      }
     }
     if (Object.keys(dateFilter).length > 0) {
       where.createdAt = dateFilter;
