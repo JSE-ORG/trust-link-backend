@@ -221,6 +221,27 @@ export class EscrowRepository {
       .then((rows) => rows.map(toEscrowRecord));
   }
 
+  /**
+   * Aggregates the buyer's escrow counts and amounts in SQL.
+   * The caller address is always supplied by the authenticated request.
+   */
+  async getBuyerSummary(
+    buyerAddress: string,
+  ): Promise<Array<{ state: string; currency: string; count: number; total: number }>> {
+    const rows = await this.prisma.escrow.groupBy({
+      by: ['state', 'currency'],
+      where: { buyerAddress },
+      _count: { _all: true },
+      _sum: { amount: true },
+    });
+    return rows.map((row) => ({
+      state: String(row.state),
+      currency: row.currency,
+      count: row._count._all,
+      total: Number(row._sum.amount ?? 0),
+    }));
+  }
+
   /** Updates the escrow state and invalidates its cache entry. */
   async updateState(id: string, state: EscrowState): Promise<EscrowRecord> {
     const existing = await this.findById(id);
