@@ -22,18 +22,18 @@ export class AdminStatsController {
   constructor(private readonly adminStatsService: AdminStatsService) {}
 
   /**
-   * Retrieves daily aggregated platform volume and escrow status metrics for charting.
+   * Retrieves aggregated platform volume and escrow status metrics for charting.
    *
-   * @param query Query containing days timeframe to query.
-   * @returns Array of daily stats buckets.
-   * @throws BadRequestException if days parameter fails validation.
+   * @param query Days timeframe, bucket interval and IANA timezone.
+   * @returns Array of stats buckets, one per interval.
+   * @throws BadRequestException if days, interval or timezone fails validation.
    * @throws UnauthorizedException if authentication token is missing or invalid.
    * @throws ForbiddenException if caller is not an admin.
    */
-  @ApiOperation({ summary: 'Get daily platform stats chart (admin only)' })
+  @ApiOperation({ summary: 'Get platform stats chart (admin only)' })
   @ApiResponse({
     status: 200,
-    description: 'Daily aggregated platform stats returned.',
+    description: 'Aggregated platform stats returned, one bucket per interval.',
     type: [AdminStatsChartBucketDto],
   })
   @ApiResponse({ status: 400, description: 'Invalid query parameters.' })
@@ -45,7 +45,11 @@ export class AdminStatsController {
   getChart(
     @Query() query: AdminChartQueryDto,
   ): Promise<AdminStatsChartBucketDto[]> {
-    return this.adminStatsService.getChart(query?.days);
+    return this.adminStatsService.getChart(
+      query?.days,
+      query?.interval,
+      query?.timezone,
+    );
   }
 
   /**

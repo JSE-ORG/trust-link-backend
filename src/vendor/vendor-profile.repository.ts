@@ -13,6 +13,9 @@ import { NotificationPreferencesResponseDto } from './dto/notification-preferenc
 import { DEFAULT_NOTIFICATION_CHANNELS } from './vendor.constants';
 import { VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION } from './vendor-profile.constants';
 
+/** Columns the admin vendor list can be sorted by (#1317). */
+export type AdminVendorSort = 'createdAt' | 'escrowCount' | 'disputedCount';
+
 @Injectable()
 export class VendorProfileRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -166,6 +169,10 @@ export class VendorProfileRepository {
     page?: number;
     limit?: number;
     search?: string;
+    sort?: AdminVendorSort;
+    order?: 'asc' | 'desc';
+    from?: string;
+    to?: string;
   }): Promise<{
     data: Array<{
       address: string;
@@ -184,24 +191,67 @@ export class VendorProfileRepository {
     const limit = Math.max(1, Math.min(100, params.limit ?? 20));
     const skip = (page - 1) * limit;
 
-    const where: Prisma.VendorProfileWhereInput = {};
+    const conditions: Prisma.Sql[] = [];
     if (params.search?.trim()) {
-      const q = params.search.trim();
-      where.OR = [
-        { address: { contains: q, mode: 'insensitive' } },
-        { businessName: { contains: q, mode: 'insensitive' } },
-      ];
+      const pattern = `%${params.search.trim().replace(/[\\%_]/g, '\\$&')}%`;
+      conditions.push(
+        Prisma.sql`(p."address" ILIKE ${pattern} OR p."businessName" ILIKE ${pattern})`,
+      );
     }
+    if (params.from) {
+      conditions.push(Prisma.sql`p."createdAt" >= ${new Date(params.from)}`);
+    }
+    if (params.to) {
+      // A date-only `to` includes the full UTC calendar day, as in analytics.
+      conditions.push(
+        params.to.length === 10
+          ? Prisma.sql`p."createdAt" < ${new Date(new Date(`${params.to}T00:00:00.000Z`).getTime() + 86_400_000)}`
+          : Prisma.sql`p."createdAt" <= ${new Date(params.to)}`,
+      );
+    }
+    const whereSql = conditions.length
+      ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
+      : Prisma.empty;
 
-    const [vendors, total] = await Promise.all([
-      this.prisma.vendorProfile.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
-      }),
-      this.prisma.vendorProfile.count({ where }),
+    // Sort columns and direction are whitelisted, never interpolated from input.
+    const sortColumn = {
+      createdAt: Prisma.sql`p."createdAt"`,
+      escrowCount: Prisma.sql`COALESCE(e."escrowCount", 0)`,
+      disputedCount: Prisma.sql`COALESCE(e."disputedCount", 0)`,
+    }[params.sort ?? 'createdAt'];
+    const direction =
+      params.order === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+
+    const [pageRows, countRows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ address: string }>>`
+        SELECT p."address"
+        FROM "VendorProfile" p
+        LEFT JOIN (
+          SELECT "vendorAddress",
+            COUNT(*) AS "escrowCount",
+            COUNT(*) FILTER (WHERE "state" = 'DISPUTED') AS "disputedCount"
+          FROM "Escrow"
+          GROUP BY "vendorAddress"
+        ) e ON e."vendorAddress" = p."address"
+        ${whereSql}
+        ORDER BY ${sortColumn} ${direction}, p."address" ASC
+        LIMIT ${limit} OFFSET ${skip}
+      `,
+      this.prisma.$queryRaw<Array<{ total: bigint }>>`
+        SELECT COUNT(*) AS total FROM "VendorProfile" p ${whereSql}
+      `,
     ]);
+    const total = Number(countRows[0]?.total ?? 0);
+
+    const order = pageRows.map((row) => row.address);
+    const profiles = await this.prisma.vendorProfile.findMany({
+      where: { address: { in: order } },
+    });
+    const byAddress = new Map(profiles.map((v) => [v.address, v]));
+    const vendors = order.flatMap((address) => {
+      const vendor = byAddress.get(address);
+      return vendor ? [vendor] : [];
+    });
 
     const vendorAddresses = vendors.map((v) => v.address);
 

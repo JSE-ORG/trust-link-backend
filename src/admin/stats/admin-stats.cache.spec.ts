@@ -26,7 +26,7 @@ describe('AdminStatsService caching (issue #1294)', () => {
       }),
       countDisputes: jest.fn().mockResolvedValue(1),
       countOpenDisputes: jest.fn().mockResolvedValue(1),
-      aggregateDailyStats: jest.fn().mockResolvedValue([]),
+      aggregateChartStats: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AdminStatsRepository>;
   }
 
@@ -46,16 +46,17 @@ describe('AdminStatsService caching (issue #1294)', () => {
     expect(repo.countOpenDisputes).toHaveBeenCalledTimes(1);
   });
 
-  it('serves a second getChart call within TTL without querying and isolates different days params', async () => {
+  it('serves a second getChart call within TTL without querying and isolates different params', async () => {
     const repo = makeRepo();
     const service = new AdminStatsService(repo, cache);
 
     const first30 = await service.getChart(30);
     const second30 = await service.getChart(30);
-    const first7 = await service.getChart(7);
+    await service.getChart(7);
+    await service.getChart(30, 'week');
+    await service.getChart(30, 'day', 'Africa/Lagos');
 
     expect(second30).toEqual(first30);
-    expect(first7).toHaveLength(7);
-    expect(repo.aggregateDailyStats).toHaveBeenCalledTimes(2);
+    expect(repo.aggregateChartStats).toHaveBeenCalledTimes(4);
   });
 });

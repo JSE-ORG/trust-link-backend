@@ -7,7 +7,10 @@ export interface EscrowStateGroup {
   _count: number;
 }
 
-/** One row returned by the daily admin stats raw aggregation query. */
+/** Bucket size for the admin stats chart. */
+export type ChartInterval = 'day' | 'week' | 'month';
+
+/** One row returned by the admin stats chart raw aggregation query. */
 export interface DailyAdminStatsRow {
   date: Date | string;
   escrowsCreated: bigint | number | string;
@@ -110,24 +113,47 @@ export class AdminStatsRepository {
   }
 
   /**
-   * Aggregates daily platform stats (escrows created, volume, completed, disputed)
-   * grouped by calendar day between startDate and endDate.
+   * Aggregates platform stats (escrows created, volume, completed, disputed)
+   * into `interval` buckets in `timezone`, covering the last `days` local days
+   * up to today. `generate_series` emits every bucket, so empty ones come back
+   * as zero rows instead of being filled in application code (#1314).
    */
-  async aggregateDailyStats(
-    startDate: Date,
-    endDate: Date,
+  async aggregateChartStats(
+    days: number,
+    interval: ChartInterval,
+    timezone: string,
   ): Promise<DailyAdminStatsRow[]> {
     return this.prisma.$queryRaw<DailyAdminStatsRow[]>`
+      WITH window_start AS (
+        SELECT ((now() AT TIME ZONE ${timezone})::date - (${days}::int - 1))::timestamp AS local_start
+      ),
+      buckets AS (
+        SELECT generate_series(
+          DATE_TRUNC(${interval}::text, (SELECT local_start FROM window_start)),
+          DATE_TRUNC(${interval}::text, (now() AT TIME ZONE ${timezone})),
+          ('1 ' || ${interval}::text)::interval
+        )::date AS date
+      ),
+      totals AS (
+        SELECT
+          DATE_TRUNC(${interval}::text, ("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${timezone})::date AS date,
+          COUNT(*)::bigint AS "escrowsCreated",
+          COALESCE(SUM("amount"), 0)::float AS volume,
+          SUM(CASE WHEN "state" IN ('COMPLETED', 'RELEASED') THEN 1 ELSE 0 END)::bigint AS completed,
+          SUM(CASE WHEN "state" = 'DISPUTED' OR "disputeId" IS NOT NULL THEN 1 ELSE 0 END)::bigint AS disputed
+        FROM "Escrow"
+        WHERE "createdAt" >= ((SELECT local_start FROM window_start) AT TIME ZONE ${timezone}) AT TIME ZONE 'UTC'
+        GROUP BY 1
+      )
       SELECT
-        DATE_TRUNC('day', "createdAt")::date AS date,
-        COUNT(*)::bigint AS "escrowsCreated",
-        COALESCE(SUM("amount"), 0)::float AS volume,
-        SUM(CASE WHEN "state" IN ('COMPLETED', 'RELEASED') THEN 1 ELSE 0 END)::bigint AS completed,
-        SUM(CASE WHEN "state" = 'DISPUTED' OR "disputeId" IS NOT NULL THEN 1 ELSE 0 END)::bigint AS disputed
-      FROM "Escrow"
-      WHERE "createdAt" >= ${startDate} AND "createdAt" <= ${endDate}
-      GROUP BY DATE_TRUNC('day', "createdAt")::date
-      ORDER BY date ASC
+        b.date,
+        COALESCE(t."escrowsCreated", 0)::bigint AS "escrowsCreated",
+        COALESCE(t.volume, 0)::float AS volume,
+        COALESCE(t.completed, 0)::bigint AS completed,
+        COALESCE(t.disputed, 0)::bigint AS disputed
+      FROM buckets b
+      LEFT JOIN totals t ON t.date = b.date
+      ORDER BY b.date ASC
     `;
   }
 }

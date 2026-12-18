@@ -44,7 +44,17 @@ describe('AdminStatsController', () => {
     ];
     adminStatsService.getChart.mockResolvedValue(expected);
 
-    await expect(controller.getChart({ days: 14 })).resolves.toBe(expected);
-    expect(adminStatsService.getChart).toHaveBeenCalledWith(14);
+    await expect(
+      controller.getChart({
+        days: 14,
+        interval: 'week',
+        timezone: 'Africa/Lagos',
+      }),
+    ).resolves.toBe(expected);
+    expect(adminStatsService.getChart).toHaveBeenCalledWith(
+      14,
+      'week',
+      'Africa/Lagos',
+    );
   });
 });
