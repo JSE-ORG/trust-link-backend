@@ -1,10 +1,12 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
   Header,
   NotFoundException,
   Param,
+  Patch,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -31,6 +33,11 @@ import { ChartDataResponse } from '../../vendor/analytics/analytics.dto';
 import { ChartQueryDto } from '../../vendor/analytics/chart-query.dto';
 import { AnalyticsStatsQueryDto } from '../../vendor/analytics/analytics-stats-query.dto';
 import { VendorAccountDetailsRepository } from '../../vendor/vendor-account-details.repository';
+import { VendorAccountDetailsResponseDto } from '../../vendor/dto/vendor-account-details-response.dto';
+import { UpdateVendorVerificationDto } from './dto/update-vendor-verification.dto';
+import { AuditLogService } from '../../audit-log/audit-log.service';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { AuthUser } from '../../auth/auth-user';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -41,6 +48,7 @@ export class AdminVendorsController {
     private readonly vendorProfileRepository: VendorProfileRepository,
     private readonly analyticsService: AnalyticsService,
     private readonly accountDetailsRepository: VendorAccountDetailsRepository,
+    private readonly auditLogService: AuditLogService,
   ) {}
 
   /**
@@ -88,9 +96,8 @@ export class AdminVendorsController {
   @Header('Content-Disposition', 'attachment; filename="vendors.csv"')
   @Get('export')
   async exportVendors(@Query() query: AdminVendorsQueryDto): Promise<string> {
-    const vendors = await this.vendorProfileRepository.exportVendorsForAdmin(
-      query,
-    );
+    const vendors =
+      await this.vendorProfileRepository.exportVendorsForAdmin(query);
     return adminVendorsToCsv(vendors);
   }
 
@@ -128,6 +135,64 @@ export class AdminVendorsController {
       throw new NotFoundException('Vendor not found');
     }
     return details;
+  }
+
+  /**
+   * Approves or rejects a vendor's verification request (#1380). Writes
+   * verificationStatus/verifiedAt/kycStatus/kycCompletedAt on the vendor's
+   * account details and records an audit log entry.
+   *
+   * @param address Stellar public address of the vendor.
+   * @param dto Verification decision (VERIFIED or REJECTED).
+   * @param admin Authenticated admin performing the decision.
+   * @returns Updated vendor account details with masked sensitive fields.
+   */
+  @ApiOperation({ summary: 'Set vendor verification status (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Vendor verification status updated.',
+    type: VendorAccountDetailsResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid Stellar address or status.',
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Vendor not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Patch(':address/verification')
+  async setVendorVerification(
+    @Param('address') address: string,
+    @Body() dto: UpdateVendorVerificationDto,
+    @CurrentUser() admin: AuthUser,
+  ): Promise<VendorAccountDetailsResponseDto> {
+    if (!isValidStellarPublicKey(address)) {
+      throw new BadRequestException(
+        'Address must be a valid Stellar public key',
+      );
+    }
+    await this.requireVendor(address);
+
+    const verified = dto.status === 'VERIFIED';
+    const now = new Date();
+    const details = await this.accountDetailsRepository.upsert(address, {
+      verificationStatus: dto.status,
+      verifiedAt: verified ? now : null,
+      kycStatus: verified ? 'COMPLETED' : 'REJECTED',
+      kycCompletedAt: verified ? now : null,
+    });
+
+    await this.auditLogService.append({
+      action: 'VENDOR_VERIFICATION_UPDATED',
+      adminAddress: admin.address,
+      entityType: 'vendor',
+      entityId: address,
+      details: { verificationStatus: dto.status },
+    });
+
+    return VendorAccountDetailsResponseDto.fromRecord(details);
   }
 
   /**

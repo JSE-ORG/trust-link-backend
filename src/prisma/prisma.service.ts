@@ -31,6 +31,8 @@ export const NOTIFICATION_TYPES = [
   'CANCELLED',
   'DELAYED',
   'EXCEPTION',
+  'RELEASE_REMINDER',
+  'SHIP_REMINDER',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type DisputeState =
@@ -106,6 +108,9 @@ export interface VendorTrackingSettingsRecord {
   notifyOnDelivery: boolean;
   notifyOnDelay: boolean;
   notifyOnException: boolean;
+  notifyOnCancellation: boolean;
+  notifyOnRelease: boolean;
+  notifyOnRefund: boolean;
   delayThresholdHours: number;
   deliveryConfirmation: boolean;
   requireSignature: boolean;

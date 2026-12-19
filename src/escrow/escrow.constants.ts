@@ -16,5 +16,19 @@ export const ESCROW_CACHE_TTL_SECONDS = 60;
  */
 export const AUTO_RELEASE_WINDOW_HOURS = 48;
 
+/**
+ * Hours before the auto-release deadline at which the buyer is reminded
+ * that funds will be released unless they dispute (#1389). The reminder
+ * window is the last `AUTO_RELEASE_REMINDER_LEAD_HOURS` of the
+ * `AUTO_RELEASE_WINDOW_HOURS` delivery window.
+ */
+export const AUTO_RELEASE_REMINDER_LEAD_HOURS = 24;
+
+/**
+ * Hours a FUNDED escrow may remain unshipped before the vendor is reminded
+ * to ship (#1390).
+ */
+export const UNSHIPPED_FUNDED_REMINDER_HOURS = 24;
+
 /** Maximum rows returned by `GET /vendor/escrows/export`. */
 export const ESCROW_EXPORT_MAX_ROWS = 10_000;

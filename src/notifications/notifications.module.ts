@@ -73,6 +73,6 @@ export function createTwilioClient(
       useFactory: createTwilioClient,
     },
   ],
-  exports: [NotificationsService],
+  exports: [NotificationsService, NotificationRetryQueueService],
 })
 export class NotificationsModule {}

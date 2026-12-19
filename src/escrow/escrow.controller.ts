@@ -49,6 +49,7 @@ import { BuyerContactUpdateResponseDto } from './dto/buyer-contact-update-respon
 import { EscrowEventEntryDto } from './dto/escrow-event-entry.dto';
 import { DisputeResponseDto } from './dto/dispute-response.dto';
 import { ErrorResponseDto } from '../common/dto/error-response.dto';
+import { AuditLogService } from '../audit-log/audit-log.service';
 
 @ApiTags('Escrow')
 @Controller('escrow')
@@ -56,7 +57,19 @@ export class EscrowController {
   constructor(
     private readonly escrowService: EscrowService,
     private readonly buyerDisputeService: BuyerDisputeService,
+    private readonly auditLog: AuditLogService,
   ) {}
+
+  private async recordAdminEscrowAction(action: string, escrowId: string, user: AuthUser): Promise<void> {
+    if (user.role !== 'admin') return;
+    await this.auditLog.append({
+      action,
+      adminAddress: user.address,
+      entityType: 'escrow',
+      entityId: escrowId,
+      details: {},
+    });
+  }
 
   /**
    * Creates a new escrow in the CREATED state.
@@ -419,14 +432,16 @@ export class EscrowController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateShipmentDto,
     @CurrentUser() user: AuthUser,
-  ): ReturnType<EscrowService['handleShipment']> {
-    return this.escrowService.handleShipment(
+  ) {
+    const result = await this.escrowService.handleShipment(
       id,
       user.address,
       dto.trackingId,
       user.role === 'admin',
       dto.carrier,
     );
+    await this.recordAdminEscrowAction('escrow.ship', id, user);
+    return result;
   }
 
   /**
@@ -492,12 +507,14 @@ export class EscrowController {
   cancelEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ): ReturnType<EscrowService['cancelEscrow']> {
-    return this.escrowService.cancelEscrow(
+  ) {
+    const result = await this.escrowService.cancelEscrow(
       id,
       user.address,
       user.role === 'admin',
     );
+    await this.recordAdminEscrowAction('escrow.cancel', id, user);
+    return result;
   }
 
   /**
@@ -565,12 +582,14 @@ export class EscrowController {
   cancelPendingEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ): ReturnType<EscrowService['cancelPendingEscrow']> {
-    return this.escrowService.cancelPendingEscrow(
+  ) {
+    const result = await this.escrowService.cancelPendingEscrow(
       id,
       user.address,
       user.role === 'admin',
     );
+    await this.recordAdminEscrowAction('escrow.cancel_pending', id, user);
+    return result;
   }
 
   /**

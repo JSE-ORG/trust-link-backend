@@ -140,6 +140,9 @@ export class VendorProfileRepository {
         notifyOnDelivery: dto.notifyOnDelivery ?? true,
         notifyOnDelay: dto.notifyOnDelay ?? true,
         notifyOnException: dto.notifyOnException ?? true,
+        notifyOnCancellation: dto.notifyOnCancellation ?? true,
+        notifyOnRelease: dto.notifyOnRelease ?? true,
+        notifyOnRefund: dto.notifyOnRefund ?? true,
         notificationChannels: dto.notificationChannels ?? [
           ...DEFAULT_NOTIFICATION_CHANNELS,
         ],
@@ -155,6 +158,15 @@ export class VendorProfileRepository {
         }),
         ...(dto.notifyOnException !== undefined && {
           notifyOnException: dto.notifyOnException,
+        }),
+        ...(dto.notifyOnCancellation !== undefined && {
+          notifyOnCancellation: dto.notifyOnCancellation,
+        }),
+        ...(dto.notifyOnRelease !== undefined && {
+          notifyOnRelease: dto.notifyOnRelease,
+        }),
+        ...(dto.notifyOnRefund !== undefined && {
+          notifyOnRefund: dto.notifyOnRefund,
         }),
         ...(dto.notificationChannels !== undefined && {
           notificationChannels: dto.notificationChannels,
@@ -185,6 +197,9 @@ export class VendorProfileRepository {
       notifyOnDelivery: settings?.notifyOnDelivery ?? true,
       notifyOnDelay: settings?.notifyOnDelay ?? true,
       notifyOnException: settings?.notifyOnException ?? true,
+      notifyOnCancellation: settings?.notifyOnCancellation ?? true,
+      notifyOnRelease: settings?.notifyOnRelease ?? true,
+      notifyOnRefund: settings?.notifyOnRefund ?? true,
       notificationChannels: settings?.notificationChannels ?? [
         ...DEFAULT_NOTIFICATION_CHANNELS,
       ],
