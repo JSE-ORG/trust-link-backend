@@ -362,6 +362,7 @@ describe('Vendor profile CRUD (issue #292, issue #643)', () => {
         notifyOnDelivery: true,
         notifyOnDelay: true,
         notifyOnException: true,
+        notifyOnCancellation: true,
         notificationChannels: ['EMAIL'],
         webhookUrl: null,
         enableTracking: true,
@@ -415,6 +416,27 @@ describe('Vendor profile CRUD (issue #292, issue #643)', () => {
         .set('Authorization', AUTH)
         .send({ notifyOnDelivery: false })
         .expect(404);
+    });
+
+    it('persists the vendor cancellation notice preference', async () => {
+      await request(app.getHttpServer())
+        .post('/vendor/profile')
+        .set('Authorization', AUTH)
+        .send(validProfile)
+        .expect(201);
+
+      const res = await request(app.getHttpServer())
+        .patch('/vendor/profile/notifications')
+        .set('Authorization', AUTH)
+        .send({ notifyOnCancellation: false })
+        .expect(200);
+
+      expect(res.body.trackingSettings.notifyOnCancellation).toBe(false);
+      const read = await request(app.getHttpServer())
+        .get('/vendor/profile/notifications')
+        .set('Authorization', AUTH)
+        .expect(200);
+      expect(read.body.notifyOnCancellation).toBe(false);
     });
 
     it('returns 400 when empty update payload is provided', async () => {
