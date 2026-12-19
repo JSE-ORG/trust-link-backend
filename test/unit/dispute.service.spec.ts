@@ -19,8 +19,12 @@ import { JwtGuard } from '../../src/auth/guards/jwt.guard';
 import { ConfigService } from '../../src/config/config.service';
 import { AuditLogService } from '../../src/audit-log/audit-log.service';
 import { bearer } from '../auth-helper';
+import { DisputeMessageService } from '../../src/dispute/dispute-message.service';
 
 // ── shared fixture ────────────────────────────────────────────────────────
+
+const RESOLVING_ADMIN =
+  'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 
 const disputedEscrow: EscrowRecord = {
   id: '0f0a3c8e-1f2b-4c3d-9e8f-1a2b3c4d5e6f',
@@ -84,6 +88,7 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
         { provide: ContractService, useValue: contractService },
         { provide: DisputeRepository, useValue: disputeRepository },
         { provide: NotificationsService, useValue: notificationsService },
+        { provide: DisputeMessageService, useValue: {} },
         {
           // resolve_dispute require_auth()s the caller, which must be the
           // contract admin, so DisputeService resolves ADMIN_ADDRESS on use.
@@ -111,7 +116,11 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       status: 'OPEN',
     } as never);
 
-    const result = await service.resolve(disputedEscrow.id, 'RELEASE');
+    const result = await service.resolve(
+      disputedEscrow.id,
+      'RELEASE',
+      RESOLVING_ADMIN,
+    );
 
     expect(contractService.resolveDispute).toHaveBeenCalledWith(
       42n,
@@ -120,7 +129,13 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
     );
     expect(disputeRepository.update).toHaveBeenCalledWith({
       where: { id: 'dispute-1' },
-      data: { status: 'RESOLVED', resolvedAt: expect.any(Date) },
+      data: {
+        status: 'RESOLVED',
+        resolvedAt: expect.any(Date),
+        resolution: 'RELEASE',
+        resolutionNote: null,
+        resolvedBy: RESOLVING_ADMIN,
+      },
     });
     expect(repository.markCompleted).toHaveBeenCalledWith(disputedEscrow.id);
     expect(result.state).toBe('COMPLETED');
@@ -132,7 +147,11 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
     contractService.resolveDispute.mockResolvedValue('tx-hash');
     repository.markRefunded.mockResolvedValue(refunded);
 
-    const result = await service.resolve(disputedEscrow.id, 'REFUND');
+    const result = await service.resolve(
+      disputedEscrow.id,
+      'REFUND',
+      RESOLVING_ADMIN,
+    );
 
     expect(contractService.resolveDispute).toHaveBeenCalledWith(
       42n,
@@ -154,7 +173,7 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       status: 'UNDER_REVIEW',
     } as never);
 
-    await service.resolve(disputedEscrow.id, 'RELEASE');
+    await service.resolve(disputedEscrow.id, 'RELEASE', RESOLVING_ADMIN);
 
     expect(disputeRepository.findFirst).toHaveBeenCalledWith({
       where: {
@@ -164,7 +183,11 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
     });
     expect(disputeRepository.update).toHaveBeenCalledWith({
       where: { id: 'dispute-2' },
-      data: { status: 'RESOLVED', resolvedAt: expect.any(Date) },
+      data: expect.objectContaining({
+        status: 'RESOLVED',
+        resolvedAt: expect.any(Date),
+        resolvedBy: RESOLVING_ADMIN,
+      }),
     });
   });
 
@@ -174,7 +197,7 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       repository.findById.mockResolvedValue({ ...disputedEscrow, state });
 
       await expect(
-        service.resolve(disputedEscrow.id, 'RELEASE'),
+        service.resolve(disputedEscrow.id, 'RELEASE', RESOLVING_ADMIN),
       ).rejects.toThrow(ConflictException);
       expect(contractService.resolveDispute).not.toHaveBeenCalled();
       expect(repository.markCompleted).not.toHaveBeenCalled();
@@ -188,7 +211,11 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
     contractService.resolveDispute.mockResolvedValue('tx-hash');
     repository.markCompleted.mockResolvedValue(completed);
 
-    const result = await service.resolve(disputedEscrow.id, 'RELEASE');
+    const result = await service.resolve(
+      disputedEscrow.id,
+      'RELEASE',
+      RESOLVING_ADMIN,
+    );
 
     expect(result.state).toBe('COMPLETED');
   });
@@ -199,9 +226,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       state: 'COMPLETED',
     });
 
-    await expect(service.resolve(disputedEscrow.id, 'RELEASE')).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      service.resolve(disputedEscrow.id, 'RELEASE', RESOLVING_ADMIN),
+    ).rejects.toThrow(ConflictException);
     expect(contractService.resolveDispute).not.toHaveBeenCalled();
   });
 
@@ -211,9 +238,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       state: 'REFUNDED',
     });
 
-    await expect(service.resolve(disputedEscrow.id, 'REFUND')).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      service.resolve(disputedEscrow.id, 'REFUND', RESOLVING_ADMIN),
+    ).rejects.toThrow(ConflictException);
     expect(contractService.resolveDispute).not.toHaveBeenCalled();
   });
 
@@ -223,9 +250,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       new Error('Network failure'),
     );
 
-    await expect(service.resolve(disputedEscrow.id, 'RELEASE')).rejects.toThrow(
-      'Network failure',
-    );
+    await expect(
+      service.resolve(disputedEscrow.id, 'RELEASE', RESOLVING_ADMIN),
+    ).rejects.toThrow('Network failure');
     expect(repository.markCompleted).not.toHaveBeenCalled();
     expect(repository.markRefunded).not.toHaveBeenCalled();
   });
@@ -233,9 +260,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
   it('throws NotFoundException when escrow does not exist', async () => {
     repository.findById.mockResolvedValue(null);
 
-    await expect(service.resolve('missing', 'RELEASE')).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      service.resolve('missing', 'RELEASE', RESOLVING_ADMIN),
+    ).rejects.toThrow(NotFoundException);
   });
 
   it('throws ConflictException when the escrow has no contractEscrowId', async () => {
@@ -244,9 +271,9 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       contractEscrowId: null,
     });
 
-    await expect(service.resolve(disputedEscrow.id, 'RELEASE')).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      service.resolve(disputedEscrow.id, 'RELEASE', RESOLVING_ADMIN),
+    ).rejects.toThrow(ConflictException);
     expect(contractService.resolveDispute).not.toHaveBeenCalled();
   });
 
@@ -257,7 +284,11 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
     repository.markCompleted.mockResolvedValue(completed);
     // disputeRepository.findFirst defaults to resolving null in beforeEach.
 
-    const result = await service.resolve(disputedEscrow.id, 'RELEASE');
+    const result = await service.resolve(
+      disputedEscrow.id,
+      'RELEASE',
+      RESOLVING_ADMIN,
+    );
 
     expect(disputeRepository.update).not.toHaveBeenCalled();
     expect(result.state).toBe('COMPLETED');
@@ -270,7 +301,7 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       contractService.resolveDispute.mockResolvedValue('tx-hash');
       repository.markCompleted.mockResolvedValue(completed);
 
-      await service.resolve(disputedEscrow.id, 'RELEASE');
+      await service.resolve(disputedEscrow.id, 'RELEASE', RESOLVING_ADMIN);
 
       expect(notificationsService.notifyCompleted).toHaveBeenCalledWith(
         completed,
@@ -287,7 +318,7 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
       contractService.resolveDispute.mockResolvedValue('tx-hash');
       repository.markRefunded.mockResolvedValue(refunded);
 
-      await service.resolve(disputedEscrow.id, 'REFUND');
+      await service.resolve(disputedEscrow.id, 'REFUND', RESOLVING_ADMIN);
 
       expect(notificationsService.notifyRefunded).toHaveBeenCalledWith(
         refunded,
@@ -307,7 +338,11 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
         new Error('SendGrid down'),
       );
 
-      const result = await service.resolve(disputedEscrow.id, 'RELEASE');
+      const result = await service.resolve(
+        disputedEscrow.id,
+        'RELEASE',
+        RESOLVING_ADMIN,
+      );
 
       expect(result.state).toBe('COMPLETED');
     });
@@ -321,7 +356,11 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
         new Error('SendGrid down'),
       );
 
-      const result = await service.resolve(disputedEscrow.id, 'REFUND');
+      const result = await service.resolve(
+        disputedEscrow.id,
+        'REFUND',
+        RESOLVING_ADMIN,
+      );
 
       expect(result.state).toBe('REFUNDED');
     });
@@ -335,6 +374,7 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
         { provide: ContractService, useValue: contractService },
         { provide: DisputeRepository, useValue: disputeRepository },
         { provide: NotificationsService, useValue: notificationsService },
+        { provide: DisputeMessageService, useValue: {} },
         { provide: ConfigService, useValue: { get: jest.fn(() => undefined) } },
       ],
     }).compile();
@@ -342,7 +382,7 @@ describe('DisputeService (issues #25, #924, #925, #926, #927)', () => {
     repository.findById.mockResolvedValue(disputedEscrow);
 
     await expect(
-      unconfigured.resolve(disputedEscrow.id, 'RELEASE'),
+      unconfigured.resolve(disputedEscrow.id, 'RELEASE', RESOLVING_ADMIN),
     ).rejects.toThrow(ConflictException);
     expect(contractService.resolveDispute).not.toHaveBeenCalled();
   });

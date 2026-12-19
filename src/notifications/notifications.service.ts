@@ -49,6 +49,8 @@ const SMS_MESSAGES: Record<NotificationType, string> = {
   CANCELLED: 'Your escrow was cancelled: ',
   DELAYED: 'Shipment delayed: ',
   EXCEPTION: 'Shipment exception: ',
+  DISPUTE_RESPONSE: 'Dispute response received: ',
+  DISPUTE_MESSAGE: 'New dispute message: ',
 };
 
 export function formatSmsMessage(type: NotificationType, itemName: string): string {
@@ -89,6 +91,8 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
   | 'SENDGRID_TEMPLATE_EXCEPTION'
   | 'SENDGRID_TEMPLATE_RELEASE_REMINDER'
   | 'SENDGRID_TEMPLATE_SHIP_REMINDER'
+  | 'SENDGRID_TEMPLATE_DISPUTE_RESPONSE'
+  | 'SENDGRID_TEMPLATE_DISPUTE_MESSAGE'
 > = {
   FUNDED: 'SENDGRID_TEMPLATE_FUNDED',
   SHIPPED: 'SENDGRID_TEMPLATE_SHIPPED',
@@ -101,6 +105,8 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
   EXCEPTION: 'SENDGRID_TEMPLATE_EXCEPTION',
   RELEASE_REMINDER: 'SENDGRID_TEMPLATE_RELEASE_REMINDER',
   SHIP_REMINDER: 'SENDGRID_TEMPLATE_SHIP_REMINDER',
+  DISPUTE_RESPONSE: 'SENDGRID_TEMPLATE_DISPUTE_RESPONSE',
+  DISPUTE_MESSAGE: 'SENDGRID_TEMPLATE_DISPUTE_MESSAGE',
 };
 
 /**
@@ -442,6 +448,91 @@ export class NotificationsService implements OnModuleInit {
   async notifyCancelled(escrow: EscrowRecord): Promise<void> {
     await this.dispatchToBuyer('CANCELLED', escrow);
     await this.dispatchToVendor('CANCELLED', escrow);
+  }
+
+  /**
+   * Tells the operator that the other party responded to a dispute (#1394).
+   *
+   * Email only, to ADMIN_NOTIFICATION_EMAIL; skipped with a warning when that
+   * is not configured, like {@link notifyDisputedAdmin}.
+   */
+  async notifyDisputeResponseAdmin(escrow: EscrowRecord): Promise<void> {
+    const adminEmail = this.adminNotificationEmail();
+    if (!adminEmail) {
+      this.logger.warn(
+        `ADMIN_NOTIFICATION_EMAIL is not configured — skipping dispute response notification for escrow ${escrow.id}`,
+      );
+      return;
+    }
+    return this.dispatchEmail('DISPUTE_RESPONSE', escrow, adminEmail);
+  }
+
+  /**
+   * Tells the given participants that a dispute thread has a new message
+   * (#1395). Email only: the buyer at their stored contact email, the vendor
+   * at their profile email (unless they opted out of email), and the admin at
+   * ADMIN_NOTIFICATION_EMAIL. A participant with no usable email is skipped
+   * with a warning; one recipient failing does not stop the others.
+   *
+   * Throttling is the caller's job; this sends whatever it is asked to.
+   */
+  async notifyDisputeMessage(
+    escrow: EscrowRecord,
+    recipients: ReadonlyArray<'BUYER' | 'VENDOR' | 'ADMIN'>,
+  ): Promise<void> {
+    for (const recipient of recipients) {
+      const email = await this.disputeMessageEmailFor(recipient, escrow);
+      if (!email) {
+        this.logger.warn(
+          `No email for dispute message recipient ${recipient} on escrow ${escrow.id}; skipping`,
+        );
+        continue;
+      }
+      try {
+        await this.dispatchEmail('DISPUTE_MESSAGE', escrow, email);
+      } catch (error) {
+        this.logger.error(
+          `Dispute message email to ${recipient} failed for escrow ${escrow.id}`,
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      }
+    }
+  }
+
+  private adminNotificationEmail(): string | null {
+    const value = this.config?.get<string>('ADMIN_NOTIFICATION_EMAIL');
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  }
+
+  private async disputeMessageEmailFor(
+    recipient: 'BUYER' | 'VENDOR' | 'ADMIN',
+    escrow: EscrowRecord,
+  ): Promise<string | null> {
+    if (recipient === 'ADMIN') {
+      return this.adminNotificationEmail();
+    }
+    if (recipient === 'BUYER') {
+      const stored = (
+        escrow as EscrowRecord & { buyerContactEmail?: string | null }
+      ).buyerContactEmail;
+      return this.tryDecrypt(stored ?? null, escrow.id, 'email');
+    }
+    if (!this.vendorProfiles) {
+      return null;
+    }
+    const [profile, prefs] = await Promise.all([
+      this.vendorProfiles.findByAddress(escrow.vendorAddress),
+      this.vendorProfiles
+        .findNotificationPreferences(escrow.vendorAddress)
+        .catch(() => null),
+    ]);
+    const channels = prefs?.notificationChannels ?? [
+      ...DEFAULT_NOTIFICATION_CHANNELS,
+    ];
+    if (!channels.includes('EMAIL')) {
+      return null;
+    }
+    return profile?.email?.trim() || null;
   }
 
   /** Notifies the vendor about a shipment delay according to their preferences. */

@@ -317,6 +317,8 @@ The following table lists all environment variables validated by `configValidati
 | `SENDGRID_TEMPLATE_DISPUTED` | `—` | Yes (always required) | SendGrid dynamic template id for disputed notifications. |
 | `SENDGRID_TEMPLATE_COMPLETED` | `—` | Yes (always required) | SendGrid dynamic template id for completed notifications. |
 | `SENDGRID_TEMPLATE_REFUNDED` | `—` | Yes (always required) | SendGrid dynamic template id for refunded notifications. |
+| `SENDGRID_TEMPLATE_DISPUTE_RESPONSE` | `—` | No | SendGrid dynamic template id for the admin alert when the other party responds to a dispute. |
+| `SENDGRID_TEMPLATE_DISPUTE_MESSAGE` | `—` | No | SendGrid dynamic template id for new dispute thread messages (email only, throttled to one per thread per 10 minutes). |
 | `TWILIO_ACCOUNT_SID` | `—` | No | Twilio account SID; enables SMS notifications when set. |
 | `TWILIO_AUTH_TOKEN` | `—` | Yes when TWILIO_ACCOUNT_SID is set (schema requires presence of related values) | Twilio auth token. |
 | `TWILIO_FROM_NUMBER` | `—` | Yes when TWILIO_ACCOUNT_SID is set | Twilio sender number in E.164 format. |

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  DisputeParticipantRole,
   DisputeRecord,
   DisputeState,
   PrismaService,
@@ -19,6 +20,8 @@ export class DisputeRepository {
     description?: string;
     evidenceUrls?: string[];
     status?: DisputeState;
+    openedBy?: string;
+    openedByRole?: DisputeParticipantRole;
   }): Promise<DisputeRecord> {
     return this.prisma.dispute.create({ data }).then(toDisputeRecord);
   }
@@ -91,5 +94,77 @@ export class DisputeRepository {
     return this.prisma.dispute
       .update(params)
       .then((row) => toDisputeRecord(row));
+  }
+
+  /**
+   * Updates a dispute only while its status is one of `from`.
+   *
+   * The status check and the write are one statement, so two admins acting on
+   * the same dispute cannot both succeed. Returns false when the dispute no
+   * longer has one of the expected statuses (or does not exist).
+   */
+  async updateIfStatus(
+    id: string,
+    from: DisputeState[],
+    data: Prisma.DisputeUpdateManyMutationInput,
+  ): Promise<boolean> {
+    const { count } = await this.prisma.dispute.updateMany({
+      where: { id, status: { in: from } },
+      data,
+    });
+    return count === 1;
+  }
+
+  /**
+   * Stores the other party's response (#1394), but only if none has been
+   * recorded yet and the dispute is still `OPEN` or `UNDER_REVIEW`. Returns
+   * false otherwise, so a concurrent second response cannot overwrite the
+   * first.
+   */
+  async recordResponse(
+    id: string,
+    data: {
+      responseDescription: string;
+      responseEvidenceUrls: string[];
+      respondedBy: string;
+      respondedByRole: DisputeParticipantRole;
+      respondedAt: Date;
+    },
+  ): Promise<boolean> {
+    const { count } = await this.prisma.dispute.updateMany({
+      where: {
+        id,
+        respondedAt: null,
+        status: { in: ['OPEN', 'UNDER_REVIEW'] as DisputeState[] },
+      },
+      data,
+    });
+    return count === 1;
+  }
+
+  /**
+   * Claims the message-notification slot for a dispute thread (#1395).
+   *
+   * Succeeds, and stamps `messagesNotifiedAt = now`, only if no notification
+   * went out for this thread in the last `windowMs`. The check and the stamp
+   * are a single conditional update, so concurrent messages produce at most
+   * one notification per window.
+   */
+  async claimMessageNotification(
+    id: string,
+    now: Date,
+    windowMs: number,
+  ): Promise<boolean> {
+    const { count } = await this.prisma.dispute.updateMany({
+      where: {
+        id,
+        OR: [
+          { messagesNotifiedAt: null },
+          { messagesNotifiedAt: { lte: new Date(now.getTime() - windowMs) } },
+        ],
+      },
+      data: { messagesNotifiedAt: now },
+    });
+    return count === 1;
   }
 }

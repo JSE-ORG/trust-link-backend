@@ -125,13 +125,15 @@ describe('DisputeController', () => {
       expect(disputeService.resolve).toHaveBeenCalledWith(
         'escrow-123',
         'RELEASE',
+        'GADMIN123',
+        undefined,
       );
       expect(auditLogService.append).toHaveBeenCalledWith({
         action: 'DISPUTE_RESOLVED',
         adminAddress: 'GADMIN123',
         entityType: 'escrow',
         entityId: 'escrow-123',
-        details: { resolution: 'RELEASE' },
+        details: { resolution: 'RELEASE', noteProvided: false },
       });
       expect(result).toBe(expected);
     });

@@ -227,6 +227,9 @@ Limits are the `@Throttle` values in `src/**/*.controller.ts`, counted per clien
 | DELETE | `/escrow/:id` | JWT | 10/min |
 | POST | `/escrow/:id/dispute` | JWT | 5/min |
 | GET | `/escrow/:id/dispute` | JWT | 30/min |
+| POST | `/escrow/:id/dispute/response` | JWT | 5/min |
+| GET | `/escrow/:id/dispute/messages` | JWT | 30/min |
+| POST | `/escrow/:id/dispute/messages` | JWT | 10/min |
 | POST | `/escrow/evidence-upload` | JWT | 10/min |
 | GET | `/vendor/escrows` | JWT | 20/min |
 | GET | `/vendor/escrows/export` | JWT | 5/min |
@@ -246,6 +249,9 @@ Limits are the `@Throttle` values in `src/**/*.controller.ts`, counted per clien
 | GET | `/admin/vendors/:address/analytics` | JWT+Admin | 20/min |
 | GET | `/admin/vendors/:address/analytics/chart` | JWT+Admin | 20/min |
 | GET | `/admin/disputes` | JWT+Admin | 20/min |
+| PATCH | `/admin/disputes/:id/review` | JWT+Admin | 20/min |
+| GET | `/admin/disputes/:id/messages` | JWT+Admin | 30/min |
+| POST | `/admin/disputes/:id/messages` | JWT+Admin | 20/min |
 | GET | `/admin/escrows` | JWT+Admin | 20/min |
 | GET | `/admin/escrows/:id` | JWT+Admin | 20/min |
 | PATCH | `/admin/dispute/:id/resolve` | JWT+Admin | 10/min |

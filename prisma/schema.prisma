@@ -117,9 +117,48 @@ model Dispute {
   updatedAt    DateTime  @updatedAt
   escrow       Escrow    @relation(fields: [escrowId], references: [id], onDelete: Cascade)
 
+  /// Who opened the dispute. Null on rows created before this was recorded.
+  openedBy           String?
+  /// BUYER, VENDOR or ADMIN.
+  openedByRole       String?
+  /// Admin who moved the dispute to UNDER_REVIEW, and when (#1392).
+  reviewedBy         String?
+  reviewStartedAt    DateTime?
+  /// Outcome written in the same update that sets RESOLVED (#1393):
+  /// RELEASE or REFUND, an optional admin note, and the resolving admin.
+  /// `resolvedBy` is never returned to the buyer or vendor.
+  resolution         String?
+  resolutionNote     String?   @db.VarChar(2000)
+  resolvedBy         String?
+  /// The other party's single response (#1394).
+  responseDescription  String?  @db.VarChar(2000)
+  responseEvidenceUrls String[] @default([])
+  respondedBy          String?
+  respondedByRole      String?
+  respondedAt          DateTime?
+  /// Last time a message notification went out for this thread (#1395);
+  /// used to throttle to one notification per 10 minutes.
+  messagesNotifiedAt DateTime?
+  messages           DisputeMessage[]
+
   @@index([status])
   @@index([resolvedAt])
   @@index([escrowId])
+}
+
+/// Message in a dispute's thread between the buyer, the vendor and the
+/// admin (#1395).
+model DisputeMessage {
+  id            String   @id @default(cuid())
+  disputeId     String
+  authorAddress String
+  /// BUYER, VENDOR or ADMIN.
+  authorRole    String
+  body          String   @db.VarChar(2000)
+  createdAt     DateTime @default(now())
+  dispute       Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+
+  @@index([disputeId, createdAt])
 }
 
 enum NotificationStatus {
