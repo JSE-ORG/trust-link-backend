@@ -1,0 +1,35 @@
+name: migrations-lint
+
+on:
+  pull_request:
+    paths:
+      - "prisma/migrations/**/*.sql"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  squawk:
+    name: Lint changed migrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Collect changed migration files
+        id: changed
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          files=$(git diff --name-only --diff-filter=AM "$base" "$head" -- 'prisma/migrations/*.sql' | tr '\n' ' ')
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+
+      - name: Run squawk
+        if: steps.changed.outputs.files != ''
+        uses: sbdchd/squawk-action@v2
+        with:
+          files: ${{ steps.changed.outputs.files }}
+          version: "latest"
+          pattern: ".squawk.toml"
