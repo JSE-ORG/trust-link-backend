@@ -30,4 +30,11 @@ export class PublicVendorProfileDto {
     example: 2.5,
   })
   disputeRate!: number;
+
+  @ApiProperty({
+    description:
+      'Whether TrustLink has verified the vendor business.',
+    example: true,
+  })
+  verified!: boolean;
 }

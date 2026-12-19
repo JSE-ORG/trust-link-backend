@@ -13,8 +13,10 @@ import {
 import { MILLISECONDS_PER_HOUR } from '../common/constants/time.constants';
 import { CreateEscrowDto } from './dto/create-escrow.dto';
 import {
+  AUTO_RELEASE_REMINDER_LEAD_HOURS,
   AUTO_RELEASE_WINDOW_HOURS,
   ESCROW_CACHE_TTL_SECONDS,
+  UNSHIPPED_FUNDED_REMINDER_HOURS,
 } from './escrow.constants';
 import {
   AutoReleaseEligibleResult,
@@ -219,6 +221,27 @@ export class EscrowRepository {
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       })
       .then((rows) => rows.map(toEscrowRecord));
+  }
+
+  /**
+   * Aggregates the buyer's escrow counts and amounts in SQL.
+   * The caller address is always supplied by the authenticated request.
+   */
+  async getBuyerSummary(
+    buyerAddress: string,
+  ): Promise<Array<{ state: string; currency: string; count: number; total: number }>> {
+    const rows = await this.prisma.escrow.groupBy({
+      by: ['state', 'currency'],
+      where: { buyerAddress },
+      _count: { _all: true },
+      _sum: { amount: true },
+    });
+    return rows.map((row) => ({
+      state: String(row.state),
+      currency: row.currency,
+      count: row._count._all,
+      total: Number(row._sum.amount ?? 0),
+    }));
   }
 
   /** Updates the escrow state and invalidates its cache entry. */
@@ -573,6 +596,73 @@ export class EscrowRepository {
         // (and therefore which is retried after a partial failure) would vary
         // between runs.
         orderBy: [{ deliveredAt: 'asc' }, { id: 'asc' }],
+        take: limit,
+      })
+      .then((rows) => rows.map(toEscrowRecord));
+  }
+
+  /**
+   * Returns DELIVERED escrows inside the final
+   * `AUTO_RELEASE_REMINDER_LEAD_HOURS` of the auto-release window — delivered
+   * more than `AUTO_RELEASE_WINDOW_HOURS - lead` ago but not yet past the
+   * full window — with no open dispute and no auto-release in flight.
+   *
+   * These are the escrows the buyer should be warned about before funds
+   * release automatically (#1389). Escrows already past the window are
+   * excluded: {@link findAutoReleaseEligible} owns those, and reminding a
+   * buyer whose release is imminent (or already submitted) is noise.
+   */
+  findAutoReleaseReminderEligible(
+    referenceTime = new Date(),
+    limit = 50,
+  ): Promise<AutoReleaseEligibleResult> {
+    const now = referenceTime.getTime();
+    return this.prisma.escrow
+      .findMany({
+        where: {
+          state: 'DELIVERED',
+          deliveredAt: {
+            gt: new Date(
+              now - AUTO_RELEASE_WINDOW_HOURS * MILLISECONDS_PER_HOUR,
+            ),
+            lte: new Date(
+              now -
+                (AUTO_RELEASE_WINDOW_HOURS - AUTO_RELEASE_REMINDER_LEAD_HOURS) *
+                  MILLISECONDS_PER_HOUR,
+            ),
+          },
+          disputeId: null,
+          autoReleaseTxHash: null,
+          autoReleaseSubmittedAt: null,
+        },
+        orderBy: [{ deliveredAt: 'asc' }, { id: 'asc' }],
+        take: limit,
+      })
+      .then((rows) => rows.map(toEscrowRecord));
+  }
+
+  /**
+   * Returns FUNDED escrows whose `fundedAt` is at least
+   * `UNSHIPPED_FUNDED_REMINDER_HOURS` old — money locked with the vendor but
+   * nothing shipped (#1390). `fundedAt` is stamped by `updateState` on the
+   * transition to FUNDED, so rows missing it (legacy data) simply never
+   * match and are never reminded.
+   */
+  findUnshippedFundedEscrows(
+    referenceTime = new Date(),
+    limit = 50,
+  ): Promise<EscrowRecord[]> {
+    const cutoff = new Date(
+      referenceTime.getTime() -
+        UNSHIPPED_FUNDED_REMINDER_HOURS * MILLISECONDS_PER_HOUR,
+    );
+    return this.prisma.escrow
+      .findMany({
+        where: {
+          state: 'FUNDED',
+          fundedAt: { lte: cutoff },
+        },
+        orderBy: [{ fundedAt: 'asc' }, { id: 'asc' }],
         take: limit,
       })
       .then((rows) => rows.map(toEscrowRecord));

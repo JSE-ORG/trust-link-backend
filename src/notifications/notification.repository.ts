@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { type Notification, NotificationStatus, Prisma } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService, toEscrowRecord } from '../prisma/prisma.service';
+import type { EscrowRecord } from '../prisma/prisma.service';
 import {
   buildPaginatedEnvelope,
   type PaginatedEnvelope,
@@ -34,6 +35,17 @@ export type AdminNotificationItem = {
   providerMessageId: string | null;
   attemptCount: number;
   lastResponseCode: number | null;
+};
+
+
+export type RetryNotification = {
+  id: string;
+  status: NotificationStatus;
+  type: string;
+  channel: string;
+  recipientAddress: string;
+  message: string;
+  escrow: EscrowRecord;
 };
 
 export interface CreateNotificationInput {
@@ -142,6 +154,27 @@ export class NotificationRepository {
   }
 
   /**
+   * Returns the subset of `escrowIds` that already have at least one
+   * notification row of `type`. Reminder jobs use this as a dedupe ledger
+   * (#1389, #1390): a notification row is written for every dispatch
+   * attempt, successful or not, so an escrow is reminded at most once.
+   */
+  async findEscrowIdsWithType(
+    type: string,
+    escrowIds: string[],
+  ): Promise<Set<string>> {
+    if (escrowIds.length === 0) {
+      return new Set();
+    }
+    const rows = await this.prisma.notification.findMany({
+      where: { type, escrowId: { in: escrowIds } },
+      select: { escrowId: true },
+      distinct: ['escrowId'],
+    });
+    return new Set(rows.map((row) => row.escrowId));
+  }
+
+  /**
    * Returns a paginated list of notification history for a vendor's escrows.
    * Deliberately excludes recipientAddress, message, and lastError to protect privacy.
    */
@@ -220,6 +253,24 @@ export class NotificationRepository {
     return buildPaginatedEnvelope(rows, total, page, limit);
   }
 
+  /** Loads a failed notification and its escrow for an admin retry. */
+  async findByIdForRetry(id: string): Promise<RetryNotification | null> {
+    const row = await this.prisma.notification.findUnique({
+      where: { id },
+      include: { escrow: true },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      status: row.status,
+      type: row.type,
+      channel: row.channel,
+      recipientAddress: row.recipientAddress,
+      message: row.message,
+      escrow: toEscrowRecord(row.escrow),
+    };
+  }
+
   /**
    * Returns a paginated list of notifications for administrators.
    * Returns lastError and lastResponseCode, but never recipientAddress or message.
@@ -265,7 +316,13 @@ export class NotificationRepository {
       dateFilter.gte = new Date(query.from);
     }
     if (query?.to) {
-      dateFilter.lte = new Date(query.to);
+      const to = new Date(query.to);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) {
+        to.setUTCDate(to.getUTCDate() + 1);
+        dateFilter.lt = to;
+      } else {
+        dateFilter.lte = to;
+      }
     }
     if (Object.keys(dateFilter).length > 0) {
       where.createdAt = dateFilter;

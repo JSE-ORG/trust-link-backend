@@ -213,6 +213,42 @@ describe('DlqService', () => {
     });
   });
 
+  describe('exportCsv', () => {
+    it('exports matching records without pagination or ledger payloads', async () => {
+      repoMock.findMany.mockResolvedValue([
+        { ...mockRecord, errorMessage: '=HYPERLINK("https://example.test")' },
+      ]);
+
+      const csv = await service.exportCsv({
+        status: 'PENDING_REVIEW',
+        operation: 'submitTransaction',
+        escrowId: 'escrow-123',
+        page: 9,
+        limit: 1,
+      });
+
+      expect(repoMock.findMany).toHaveBeenCalledWith({
+        where: {
+          status: 'PENDING_REVIEW',
+          operation: 'submitTransaction',
+          escrowId: 'escrow-123',
+        },
+      });
+      expect(csv).toContain(
+        'id,operation,escrowId,status,attempts,errorMessage,createdAt,updatedAt,reviewedAt,replayedAt',
+      );
+      expect(csv).toContain('"\'=HYPERLINK(""https://example.test"")"');
+      expect(csv).not.toContain('resultXdr');
+    });
+
+    it('rejects reversed date filters', async () => {
+      await expect(
+        service.exportCsv({ from: '2026-02-01', to: '2026-01-01' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(repoMock.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('get', () => {
     it('should return a record by id', async () => {
       repoMock.findById.mockResolvedValue(mockRecord);

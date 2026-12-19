@@ -69,10 +69,9 @@ model Escrow {
   webhookDeliveries       VendorWebhookDelivery[]
 
   @@unique([vendorAddress, itemRef])
-  @@index([vendorAddress])
-  @@index([buyerAddress])
+  @@index([vendorAddress, createdAt])
   @@index([vendorAddress, state])
-  @@index([vendorAddress, itemRef], map: "Escrow_vendorAddress_itemRef_idx")
+  @@index([buyerAddress])
   @@index([state, trackingId])
   @@index([state, trackingCheckedAt])
   @@index([state, createdAt])
@@ -217,6 +216,9 @@ model VendorTrackingSettings {
   notifyOnDelivery             Boolean  @default(true)
   notifyOnDelay                Boolean  @default(true)
   notifyOnException            Boolean  @default(true)
+  notifyOnCancellation         Boolean  @default(true)
+  notifyOnRelease              Boolean  @default(true)
+  notifyOnRefund               Boolean  @default(true)
   delayThresholdHours          Int      @default(24)
   deliveryConfirmation         Boolean  @default(true)
   requireSignature             Boolean  @default(false)

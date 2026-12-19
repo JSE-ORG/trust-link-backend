@@ -86,4 +86,25 @@ export class VendorAccountDetailsService {
       this.repository.upsert(vendorAddress, dto),
     );
   }
+
+  /**
+   * #1381 — Marks the vendor's account details as submitted for review so
+   * admins can tell who is waiting. Requires an existing details row: there
+   * is nothing to review otherwise. Resubmission after a rejection resets
+   * `verificationStatus` to PENDING and `kycStatus` to PENDING.
+   */
+  async requestVerification(
+    vendorAddress: string,
+  ): Promise<VendorAccountDetailsRecord> {
+    return this.traced('request_verification', vendorAddress, async () => {
+      const existing = await this.repository.findByVendorAddress(vendorAddress);
+      if (!existing) {
+        throw new NotFoundException('Vendor account details not found');
+      }
+      return this.repository.upsert(vendorAddress, {
+        verificationStatus: 'PENDING',
+        kycStatus: 'PENDING',
+      });
+    });
+  }
 }
