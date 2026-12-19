@@ -54,6 +54,22 @@ export class UpdateNotificationPreferencesDto {
   notifyOnCancellation?: boolean;
 
   @ApiPropertyOptional({
+    description: 'Whether to notify the vendor when funds are released.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyOnRelease?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Whether to notify the vendor when a refund is issued.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyOnRefund?: boolean;
+
+  @ApiPropertyOptional({
     description:
       'Preferred notification channels. At least one required, maximum two.',
     enum: [NotificationChannel],

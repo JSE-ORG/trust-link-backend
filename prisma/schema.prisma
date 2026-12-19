@@ -215,6 +215,8 @@ model VendorTrackingSettings {
   notifyOnDelay                Boolean  @default(true)
   notifyOnException            Boolean  @default(true)
   notifyOnCancellation         Boolean  @default(true)
+  notifyOnRelease              Boolean  @default(true)
+  notifyOnRefund               Boolean  @default(true)
   delayThresholdHours          Int      @default(24)
   deliveryConfirmation         Boolean  @default(true)
   requireSignature             Boolean  @default(false)

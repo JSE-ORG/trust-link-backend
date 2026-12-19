@@ -17,6 +17,7 @@ import {
 import { SENDGRID_CLIENT, TWILIO_CLIENT } from './notifications.tokens';
 import { decryptContact } from '../common/sanitization/contact-encryption.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
+import { VendorAccountDetailsService } from '../vendor/vendor-account-details.service';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor/vendor.constants';
 
 interface SendGridClient {
@@ -90,7 +91,79 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
  */
 interface DispatchOptions {
   paymentUrl?: string;
+  /** ISO 639-1 language used for vendor-facing message text (#1391). */
+  language?: string;
 }
+
+/**
+ * #1391 — SMS bodies per vendor language. English keeps the historical
+ * `${type}: ${itemName}` shape; other languages get a translated sentence.
+ * Unknown languages fall back to English.
+ */
+const SMS_BODIES: Partial<
+  Record<string, Partial<Record<NotificationType, string>>>
+> = {
+  es: {
+    FUNDED: 'Pago confirmado: {item}',
+    SHIPPED: 'Envío realizado: {item}',
+    DELIVERED: 'Entregado: {item}',
+    DISPUTED: 'Disputa abierta: {item}',
+    COMPLETED: 'Pago liberado: {item}',
+    REFUNDED: 'Reembolso emitido: {item}',
+    CANCELLED: 'Cancelado: {item}',
+    DELAYED: 'Retraso en el envío: {item}',
+    EXCEPTION: 'Problema con el envío: {item}',
+    RELEASE_REMINDER: 'Liberación próxima: {item}',
+    SHIP_REMINDER: 'Pendiente de envío: {item}',
+  },
+  fr: {
+    FUNDED: 'Paiement confirmé : {item}',
+    SHIPPED: 'Expédié : {item}',
+    DELIVERED: 'Livré : {item}',
+    DISPUTED: 'Litige ouvert : {item}',
+    COMPLETED: 'Fonds libérés : {item}',
+    REFUNDED: 'Remboursement effectué : {item}',
+    CANCELLED: 'Annulé : {item}',
+    DELAYED: "Retard d'expédition : {item}",
+    EXCEPTION: "Problème d'expédition : {item}",
+    RELEASE_REMINDER: 'Libération prochaine : {item}',
+    SHIP_REMINDER: "En attente d'expédition : {item}",
+  },
+  de: {
+    FUNDED: 'Zahlung bestätigt: {item}',
+    SHIPPED: 'Versandt: {item}',
+    DELIVERED: 'Zugestellt: {item}',
+    DISPUTED: 'Streitfall eröffnet: {item}',
+    COMPLETED: 'Auszahlung freigegeben: {item}',
+    REFUNDED: 'Rückerstattung erfolgt: {item}',
+    CANCELLED: 'Storniert: {item}',
+    DELAYED: 'Versand verzögert: {item}',
+    EXCEPTION: 'Versandproblem: {item}',
+    RELEASE_REMINDER: 'Auszahlung steht bevor: {item}',
+    SHIP_REMINDER: 'Versand ausstehend: {item}',
+  },
+  pt: {
+    FUNDED: 'Pagamento confirmado: {item}',
+    SHIPPED: 'Enviado: {item}',
+    DELIVERED: 'Entregue: {item}',
+    DISPUTED: 'Disputa aberta: {item}',
+    COMPLETED: 'Fundos liberados: {item}',
+    REFUNDED: 'Reembolso emitido: {item}',
+    CANCELLED: 'Cancelado: {item}',
+    DELAYED: 'Atraso na entrega: {item}',
+    EXCEPTION: 'Problema na entrega: {item}',
+    RELEASE_REMINDER: 'Liberação próxima: {item}',
+    SHIP_REMINDER: 'Envio pendente: {item}',
+  },
+};
+
+/** "Pay here:" label per language, used when a payment URL is attached. */
+const PAY_LINK_LABELS: Record<string, string> = {
+  es: 'Pague aquí:',
+  fr: 'Payez ici :',
+  de: 'Hier zahlen:',
+  pt: 'Pague aqui:',
+};
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -116,6 +189,10 @@ export class NotificationsService implements OnModuleInit {
     private readonly vendorProfiles?: VendorProfileRepository,
     @Optional()
     private readonly tracing?: TracingService,
+    // #1391 — VendorAccountDetails carries the vendor's preferred language.
+    // Optional so directly-constructed services (specs) still work.
+    @Optional()
+    private readonly accountDetails?: VendorAccountDetailsService,
   ) {}
 
   /**
@@ -325,19 +402,23 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /**
-   * Notifies the buyer that escrow funds have been released/completed.
+   * Notifies the buyer that escrow funds have been released/completed, and
+   * the vendor that they have been paid (#1387).
    * Prefers stored buyer contact over Stellar address.
    */
-  notifyCompleted(escrow: EscrowRecord): Promise<void> {
-    return this.dispatchToBuyer('COMPLETED', escrow);
+  async notifyCompleted(escrow: EscrowRecord): Promise<void> {
+    await this.dispatchToBuyer('COMPLETED', escrow);
+    await this.dispatchToVendor('COMPLETED', escrow);
   }
 
   /**
-   * Notifies the buyer that escrow funds have been refunded.
+   * Notifies the buyer that escrow funds have been refunded, and the vendor
+   * that the buyer was refunded (#1387).
    * Prefers stored buyer contact over Stellar address.
    */
-  notifyRefunded(escrow: EscrowRecord): Promise<void> {
-    return this.dispatchToBuyer('REFUNDED', escrow);
+  async notifyRefunded(escrow: EscrowRecord): Promise<void> {
+    await this.dispatchToBuyer('REFUNDED', escrow);
+    await this.dispatchToVendor('REFUNDED', escrow);
   }
 
   /** Notifies the buyer and vendor that the escrow was cancelled. */
@@ -462,7 +543,7 @@ export class NotificationsService implements OnModuleInit {
       return;
     }
 
-    const [profile, prefs] = await Promise.all([
+    const [profile, prefs, language] = await Promise.all([
       this.vendorProfiles.findByAddress(escrow.vendorAddress),
       this.vendorProfiles
         .findNotificationPreferences(escrow.vendorAddress)
@@ -472,6 +553,8 @@ export class NotificationsService implements OnModuleInit {
           );
           return null;
         }),
+      // #1391 — vendor's preferred language for message text; 'en' fallback.
+      this.vendorLanguage(escrow.vendorAddress),
     ]);
 
     if (type === 'DELIVERED' && prefs?.notifyOnDelivery === false) {
@@ -486,6 +569,13 @@ export class NotificationsService implements OnModuleInit {
     if (type === 'CANCELLED' && prefs?.notifyOnCancellation === false) {
       return;
     }
+    // #1387 — vendors can opt out of payout/refund notices independently.
+    if (type === 'COMPLETED' && prefs?.notifyOnRelease === false) {
+      return;
+    }
+    if (type === 'REFUNDED' && prefs?.notifyOnRefund === false) {
+      return;
+    }
 
     const channels = prefs?.notificationChannels ?? [
       ...DEFAULT_NOTIFICATION_CHANNELS,
@@ -493,9 +583,11 @@ export class NotificationsService implements OnModuleInit {
     const email = profile?.email?.trim() || null;
     const phone = profile?.phone?.trim() || null;
 
+    const dispatchOptions: DispatchOptions = { language };
+
     if (channels.includes('EMAIL')) {
       if (email) {
-        await this.dispatchEmail(type, escrow, email);
+        await this.dispatchEmail(type, escrow, email, dispatchOptions);
       } else {
         this.logger.warn(
           `No vendor email for escrow ${escrow.id} vendor ${escrow.vendorAddress}; skipping ${type} email`,
@@ -505,12 +597,33 @@ export class NotificationsService implements OnModuleInit {
 
     if (channels.includes('SMS')) {
       if (phone) {
-        await this.dispatchSms(type, escrow, phone);
+        await this.dispatchSms(type, escrow, phone, dispatchOptions);
       } else {
         this.logger.warn(
           `No vendor phone for escrow ${escrow.id} vendor ${escrow.vendorAddress}; skipping ${type} SMS`,
         );
       }
+    }
+  }
+
+  /**
+   * #1391 — Resolves the vendor's preferred language from their account
+   * details. Returns 'en' when details are missing, the field is empty, or
+   * the lookup fails — a language problem must never block a notification.
+   */
+  private async vendorLanguage(vendorAddress: string): Promise<string> {
+    if (!this.accountDetails) {
+      return 'en';
+    }
+    try {
+      const details = await this.accountDetails.getDetails(vendorAddress);
+      const language = details?.language?.trim();
+      return language ? language.slice(0, 2).toLowerCase() : 'en';
+    } catch (err) {
+      this.logger.warn(
+        `Failed to load account details language for vendor ${vendorAddress}; defaulting to en: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return 'en';
     }
   }
 
@@ -687,6 +800,8 @@ export class NotificationsService implements OnModuleInit {
           dynamicTemplateData: {
             escrowId: escrow.id,
             itemName: escrow.itemName,
+            // #1391 — lets a single per-type template render localized copy.
+            language: options?.language ?? 'en',
             ...(options?.paymentUrl ? { paymentUrl: options.paymentUrl } : {}),
           },
           headers: { 'X-Request-ID': requestId },
@@ -762,9 +877,7 @@ export class NotificationsService implements OnModuleInit {
         );
         const response = await this.twilio.messages.create({
           to: recipientAddress,
-          body: options?.paymentUrl
-            ? `${type}: ${escrow.itemName} Pay here: ${options.paymentUrl}`
-            : `${type}: ${escrow.itemName}`,
+          body: this.smsBody(type, escrow, options),
           ...(this.config?.get('TWILIO_FROM_NUMBER')
             ? { from: this.config.get('TWILIO_FROM_NUMBER') }
             : {}),
@@ -807,6 +920,33 @@ export class NotificationsService implements OnModuleInit {
       attemptCount,
       lastResponseCode,
     });
+  }
+
+  /**
+   * #1391 — Builds the SMS body in the recipient's language. English keeps
+   * the historical `${type}: ${itemName}` format; supported languages use a
+   * translated template; anything else falls back to English.
+   */
+  private smsBody(
+    type: NotificationType,
+    escrow: EscrowRecord,
+    options?: DispatchOptions,
+  ): string {
+    const language = (options?.language ?? 'en').toLowerCase();
+    const template = SMS_BODIES[language]?.[type];
+
+    if (!template) {
+      return options?.paymentUrl
+        ? `${type}: ${escrow.itemName} Pay here: ${options.paymentUrl}`
+        : `${type}: ${escrow.itemName}`;
+    }
+
+    const body = template.replace('{item}', escrow.itemName);
+    if (!options?.paymentUrl) {
+      return body;
+    }
+    const label = PAY_LINK_LABELS[language] ?? 'Pay here:';
+    return `${body} ${label} ${options.paymentUrl}`;
   }
 
   /** Resolves after `ms` milliseconds. Extracted for test spying. */
