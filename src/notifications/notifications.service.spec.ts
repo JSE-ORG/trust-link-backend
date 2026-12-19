@@ -1365,9 +1365,13 @@ describe('NotificationsService (#946) — stop sending to Stellar addresses', ()
     expect(sendGrid.send).not.toHaveBeenCalled();
     expect(twilio.messages.create).not.toHaveBeenCalled();
 
-    expect(created.length).toBeGreaterThanOrEqual(1);
-    for (const row of created) {
-      expect(row.recipientAddress).toBe(stubEscrow.buyerAddress);
+    // #1387 — notifyCompleted also records vendor-side undeliverable rows;
+    // assert on the buyer rows specifically.
+    const buyerRows = created.filter(
+      (row) => row.recipientAddress === stubEscrow.buyerAddress,
+    );
+    expect(buyerRows.length).toBeGreaterThanOrEqual(1);
+    for (const row of buyerRows) {
       expect(row.attemptCount).toBe(0);
       expect(row.providerMessageId).toBeNull();
     }

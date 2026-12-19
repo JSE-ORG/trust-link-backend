@@ -11,6 +11,7 @@ import { DisputeRepository } from '../dispute/dispute.repository';
 import { EscrowRepository } from '../escrow/escrow.repository';
 import { ContractService } from '../stellar/contract.service';
 import { ConfigService } from '../config/config.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { FIVE_MINUTES_MS } from '../common/constants/time.constants';
 
 /**
@@ -54,6 +55,8 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
     private readonly tracing: TracingService,
     @Optional()
     private readonly metrics?: MetricsService,
+    @Optional()
+    private readonly notificationsService?: NotificationsService,
   ) {}
 
   /**
@@ -202,6 +205,8 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
       );
     }
 
+    await this.sendReminders(referenceTime);
+
     // Summary log for batch processing
     this.logger.log(
       `Batch complete: ${successCount} succeeded, ${failureCount} failed out of ${eligible.length} total`,
@@ -210,6 +215,91 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
     if (failures.length > 0) {
       this.logger.warn(
         `Failed escrows: ${failures.map((f) => `${f.escrowId} (${f.error})`).join(', ')}`,
+      );
+    }
+  }
+
+  /**
+   * Sends the reminder notifications that ride on this worker's cycle
+   * (#1389, #1390):
+   *
+   *  - `RELEASE_REMINDER` to the buyer of each DELIVERED escrow inside the
+   *    final stretch of the auto-release window, so a buyer who never
+   *    received the parcel learns they must dispute before funds release.
+   *  - `SHIP_REMINDER` to the vendor of each FUNDED escrow still unshipped
+   *    after `UNSHIPPED_FUNDED_REMINDER_HOURS`, so the buyer's locked money
+   *    does not sit silent.
+   *
+   * Dedupe is handled by `NotificationsService.unnotifiedEscrowIds`, which
+   * reads the Notification audit rows — each escrow is reminded at most
+   * once even though this runs every 5 minutes. The whole pass is
+   * best-effort: a reminder failure must never block auto-release, so it
+   * is wrapped in its own try/catch and skipped entirely when the
+   * notifications service or the new repository queries are unavailable
+   * (e.g. older test doubles).
+   */
+  private async sendReminders(referenceTime: Date): Promise<void> {
+    if (!this.notificationsService) {
+      return;
+    }
+
+    try {
+      const releaseCandidates =
+        typeof this.escrowRepository.findAutoReleaseReminderEligible ===
+        'function'
+          ? await this.escrowRepository.findAutoReleaseReminderEligible(
+              referenceTime,
+            )
+          : [];
+      const unshippedCandidates =
+        typeof this.escrowRepository.findUnshippedFundedEscrows === 'function'
+          ? await this.escrowRepository.findUnshippedFundedEscrows(
+              referenceTime,
+            )
+          : [];
+
+      const [releaseIds, shipIds] = await Promise.all([
+        this.notificationsService.unnotifiedEscrowIds(
+          releaseCandidates.map((escrow) => escrow.id),
+          'RELEASE_REMINDER',
+        ),
+        this.notificationsService.unnotifiedEscrowIds(
+          unshippedCandidates.map((escrow) => escrow.id),
+          'SHIP_REMINDER',
+        ),
+      ]);
+      const releaseSet = new Set(releaseIds);
+      const shipSet = new Set(shipIds);
+
+      for (const escrow of releaseCandidates) {
+        if (!releaseSet.has(escrow.id)) continue;
+        await this.notificationsService
+          .notifyReleaseReminder(escrow)
+          .catch((err) =>
+            this.logger.error(
+              `notifyReleaseReminder failed for ${escrow.id}: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+      }
+
+      for (const escrow of unshippedCandidates) {
+        if (!shipSet.has(escrow.id)) continue;
+        await this.notificationsService
+          .notifyShipReminder(escrow)
+          .catch((err) =>
+            this.logger.error(
+              `notifyShipReminder failed for ${escrow.id}: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+      }
+    } catch (error) {
+      this.logger.error(
+        JSON.stringify({
+          msg: 'auto_release.reminders_failed',
+          eventType: 'auto_release',
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        error instanceof Error ? error.stack : undefined,
       );
     }
   }

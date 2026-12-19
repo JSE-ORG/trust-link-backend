@@ -16,6 +16,42 @@ import { VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION } from './vendor-profile.constan
 /** Columns the admin vendor list can be sorted by (#1317). */
 export type AdminVendorSort = 'createdAt' | 'escrowCount' | 'disputedCount';
 
+export interface AdminVendorListQuery {
+  page?: number;
+  limit?: number;
+  search?: string;
+  sort?: AdminVendorSort;
+  order?: 'asc' | 'desc';
+  from?: string;
+  to?: string;
+}
+
+export interface AdminVendorListItem {
+  address: string;
+  businessName: string | null;
+  createdAt: Date;
+  escrowCount: number;
+  completedCount: number;
+  disputedCount: number;
+}
+
+export interface AdminVendorDetails {
+  profile: Pick<
+    VendorProfileRecord,
+    | 'address'
+    | 'businessName'
+    | 'email'
+    | 'phone'
+    | 'description'
+    | 'createdAt'
+    | 'updatedAt'
+  >;
+  notificationPreferences: NotificationPreferencesResponseDto;
+  escrowCount: number;
+  completedCount: number;
+  disputedCount: number;
+}
+
 @Injectable()
 export class VendorProfileRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -104,6 +140,9 @@ export class VendorProfileRepository {
         notifyOnDelivery: dto.notifyOnDelivery ?? true,
         notifyOnDelay: dto.notifyOnDelay ?? true,
         notifyOnException: dto.notifyOnException ?? true,
+        notifyOnCancellation: dto.notifyOnCancellation ?? true,
+        notifyOnRelease: dto.notifyOnRelease ?? true,
+        notifyOnRefund: dto.notifyOnRefund ?? true,
         notificationChannels: dto.notificationChannels ?? [
           ...DEFAULT_NOTIFICATION_CHANNELS,
         ],
@@ -119,6 +158,15 @@ export class VendorProfileRepository {
         }),
         ...(dto.notifyOnException !== undefined && {
           notifyOnException: dto.notifyOnException,
+        }),
+        ...(dto.notifyOnCancellation !== undefined && {
+          notifyOnCancellation: dto.notifyOnCancellation,
+        }),
+        ...(dto.notifyOnRelease !== undefined && {
+          notifyOnRelease: dto.notifyOnRelease,
+        }),
+        ...(dto.notifyOnRefund !== undefined && {
+          notifyOnRefund: dto.notifyOnRefund,
         }),
         ...(dto.notificationChannels !== undefined && {
           notificationChannels: dto.notificationChannels,
@@ -149,6 +197,9 @@ export class VendorProfileRepository {
       notifyOnDelivery: settings?.notifyOnDelivery ?? true,
       notifyOnDelay: settings?.notifyOnDelay ?? true,
       notifyOnException: settings?.notifyOnException ?? true,
+      notifyOnCancellation: settings?.notifyOnCancellation ?? true,
+      notifyOnRelease: settings?.notifyOnRelease ?? true,
+      notifyOnRefund: settings?.notifyOnRefund ?? true,
       notificationChannels: settings?.notificationChannels ?? [
         ...DEFAULT_NOTIFICATION_CHANNELS,
       ],
@@ -165,30 +216,73 @@ export class VendorProfileRepository {
    * Paged list of vendors for admin dashboard with escrow counts (#1152).
    * Aggregates escrow, completed, and disputed counts in a single query across all returned vendors.
    */
-  async listVendorsForAdmin(params: {
-    page?: number;
-    limit?: number;
-    search?: string;
-    sort?: AdminVendorSort;
-    order?: 'asc' | 'desc';
-    from?: string;
-    to?: string;
-  }): Promise<{
-    data: Array<{
-      address: string;
-      businessName: string | null;
-      createdAt: Date;
-      escrowCount: number;
-      completedCount: number;
-      disputedCount: number;
-    }>;
+  async listVendorsForAdmin(params: AdminVendorListQuery): Promise<{
+    data: AdminVendorListItem[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }> {
+    return this.findVendorsForAdmin(params, 100);
+  }
+
+  /** Returns the full filtered vendor list for CSV export, capped at 50,000 rows. */
+  async exportVendorsForAdmin(
+    params: Omit<AdminVendorListQuery, 'page' | 'limit'>,
+  ): Promise<AdminVendorListItem[]> {
+    const result = await this.findVendorsForAdmin(
+      { ...params, page: 1, limit: 50_000 },
+      50_000,
+    );
+    return result.data;
+  }
+
+  /** Returns one vendor profile, preferences, and the same escrow counts as the list. */
+  async findAdminVendorDetails(
+    address: string,
+  ): Promise<AdminVendorDetails | null> {
+    const vendor = await this.prisma.vendorProfile.findUnique({
+      where: { address },
+      select: {
+        address: true,
+        businessName: true,
+        email: true,
+        phone: true,
+        description: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    if (!vendor) return null;
+
+    const [counts, notificationPreferences] = await Promise.all([
+      this.getEscrowCounts([address]),
+      this.findNotificationPreferences(address),
+    ]);
+
+    return {
+      profile: vendor,
+      notificationPreferences,
+      ...(counts.get(address) ?? {
+        escrowCount: 0,
+        completedCount: 0,
+        disputedCount: 0,
+      }),
+    };
+  }
+
+  private async findVendorsForAdmin(
+    params: AdminVendorListQuery,
+    maxLimit: number,
+  ): Promise<{
+    data: AdminVendorListItem[];
     total: number;
     page: number;
     limit: number;
     totalPages: number;
   }> {
     const page = Math.max(1, params.page ?? 1);
-    const limit = Math.max(1, Math.min(100, params.limit ?? 20));
+    const limit = Math.max(1, Math.min(maxLimit, params.limit ?? 20));
     const skip = (page - 1) * limit;
 
     const conditions: Prisma.Sql[] = [];
@@ -254,42 +348,7 @@ export class VendorProfileRepository {
     });
 
     const vendorAddresses = vendors.map((v) => v.address);
-
-    const countsMap = new Map<
-      string,
-      { escrowCount: number; completedCount: number; disputedCount: number }
-    >();
-    for (const addr of vendorAddresses) {
-      countsMap.set(addr, {
-        escrowCount: 0,
-        completedCount: 0,
-        disputedCount: 0,
-      });
-    }
-
-    if (vendorAddresses.length > 0) {
-      const grouped = await this.prisma.escrow.groupBy({
-        by: ['vendorAddress', 'state'],
-        where: {
-          vendorAddress: { in: vendorAddresses },
-        },
-        _count: { _all: true },
-      });
-
-      for (const row of grouped) {
-        const stats = countsMap.get(row.vendorAddress);
-        if (stats) {
-          const count = row._count._all;
-          stats.escrowCount += count;
-          if (row.state === 'COMPLETED' || row.state === 'RELEASED') {
-            stats.completedCount += count;
-          }
-          if (row.state === 'DISPUTED') {
-            stats.disputedCount += count;
-          }
-        }
-      }
-    }
+    const countsMap = await this.getEscrowCounts(vendorAddresses);
 
     const data = vendors.map((v) => {
       const stats = countsMap.get(v.address) ?? {
@@ -316,5 +375,49 @@ export class VendorProfileRepository {
       limit,
       totalPages,
     };
+  }
+
+  private async getEscrowCounts(
+    vendorAddresses: string[],
+  ): Promise<
+    Map<
+      string,
+      { escrowCount: number; completedCount: number; disputedCount: number }
+    >
+  > {
+    const counts = new Map<
+      string,
+      { escrowCount: number; completedCount: number; disputedCount: number }
+    >();
+    for (const address of vendorAddresses) {
+      counts.set(address, {
+        escrowCount: 0,
+        completedCount: 0,
+        disputedCount: 0,
+      });
+    }
+
+    if (vendorAddresses.length === 0) return counts;
+
+    const grouped = await this.prisma.escrow.groupBy({
+      by: ['vendorAddress', 'state'],
+      where: { vendorAddress: { in: vendorAddresses } },
+      _count: { _all: true },
+    });
+
+    for (const row of grouped) {
+      const stats = counts.get(row.vendorAddress);
+      if (!stats) continue;
+
+      stats.escrowCount += row._count._all;
+      if (row.state === 'COMPLETED' || row.state === 'RELEASED') {
+        stats.completedCount += row._count._all;
+      }
+      if (row.state === 'DISPUTED') {
+        stats.disputedCount += row._count._all;
+      }
+    }
+
+    return counts;
   }
 }

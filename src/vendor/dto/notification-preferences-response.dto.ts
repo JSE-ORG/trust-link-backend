@@ -25,6 +25,24 @@ export class NotificationPreferencesResponseDto {
   notifyOnException!: boolean;
 
   @ApiProperty({
+    description: 'Whether to send cancellation notices to the vendor.',
+    example: true,
+  })
+  notifyOnCancellation!: boolean;
+
+  @ApiProperty({
+    description: 'Whether the vendor is notified when funds are released.',
+    example: true,
+  })
+  notifyOnRelease!: boolean;
+
+  @ApiProperty({
+    description: 'Whether the vendor is notified when a refund is issued.',
+    example: true,
+  })
+  notifyOnRefund!: boolean;
+
+  @ApiProperty({
     description: 'Preferred notification channels.',
     example: ['EMAIL', 'SMS'],
     type: [String],

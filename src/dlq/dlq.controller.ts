@@ -3,6 +3,7 @@ import {
   ConflictException,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -14,6 +15,7 @@ import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
+  ApiProduces,
   ApiQuery,
   ApiResponse,
   ApiTags,
@@ -150,6 +152,50 @@ export class DlqController {
     @Query() query: ListFailedTransactionsQueryDto,
   ): Promise<PaginatedFailedTransactions> {
     return this.dlq.list(query);
+  }
+
+  /**
+   * Exports all DLQ records matching the list filters as a CSV download.
+   *
+   * @param query Filters matching the DLQ list.
+   * @param admin Authenticated administrator initiating the export.
+   * @returns CSV file content.
+   */
+  @ApiOperation({ summary: 'Export DLQ records as CSV (admin only)' })
+  @ApiProduces('text/csv')
+  @ApiResponse({
+    status: 200,
+    description: 'CSV export of matching DLQ records.',
+    content: { 'text/csv': {} },
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 5, ttl: THROTTLE_WINDOW_MS } })
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="dlq.csv"')
+  @Get('export')
+  async exportCsv(
+    @Query() query: ListFailedTransactionsQueryDto,
+    @CurrentUser() admin?: AuthUser,
+  ): Promise<string> {
+    const csv = await this.dlq.exportCsv(query);
+    await this.auditLog.append({
+      action: 'DLQ_EXPORTED',
+      adminAddress: admin?.address ?? 'unknown',
+      entityType: 'failed_transaction',
+      entityId: 'export',
+      details: {
+        filters: {
+          status: query.status ?? null,
+          operation: query.operation ?? null,
+          escrowId: query.escrowId ?? null,
+          from: query.from ?? null,
+          to: query.to ?? null,
+        },
+      },
+    });
+    return csv;
   }
 
   @ApiOperation({ summary: 'Get DLQ status summary counts (admin)' })

@@ -154,6 +154,27 @@ export class NotificationRepository {
   }
 
   /**
+   * Returns the subset of `escrowIds` that already have at least one
+   * notification row of `type`. Reminder jobs use this as a dedupe ledger
+   * (#1389, #1390): a notification row is written for every dispatch
+   * attempt, successful or not, so an escrow is reminded at most once.
+   */
+  async findEscrowIdsWithType(
+    type: string,
+    escrowIds: string[],
+  ): Promise<Set<string>> {
+    if (escrowIds.length === 0) {
+      return new Set();
+    }
+    const rows = await this.prisma.notification.findMany({
+      where: { type, escrowId: { in: escrowIds } },
+      select: { escrowId: true },
+      distinct: ['escrowId'],
+    });
+    return new Set(rows.map((row) => row.escrowId));
+  }
+
+  /**
    * Returns a paginated list of notification history for a vendor's escrows.
    * Deliberately excludes recipientAddress, message, and lastError to protect privacy.
    */
@@ -295,7 +316,13 @@ export class NotificationRepository {
       dateFilter.gte = new Date(query.from);
     }
     if (query?.to) {
-      dateFilter.lte = new Date(query.to);
+      const to = new Date(query.to);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) {
+        to.setUTCDate(to.getUTCDate() + 1);
+        dateFilter.lt = to;
+      } else {
+        dateFilter.lte = to;
+      }
     }
     if (Object.keys(dateFilter).length > 0) {
       where.createdAt = dateFilter;

@@ -12,9 +12,10 @@ import { VendorAccountDetailsService } from './vendor-account-details.service';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { PublicVendorController } from './public-vendor.controller';
 import { EscrowModule } from '../escrow/escrow.module';
+import { CacheModule } from '../cache/cache.module';
 
 @Module({
-  imports: [PrismaModule, AnalyticsModule, forwardRef(() => EscrowModule)],
+  imports: [PrismaModule, AnalyticsModule, CacheModule, forwardRef(() => EscrowModule)],
   controllers: [
     VendorProfileController,
     VendorNotificationsController,

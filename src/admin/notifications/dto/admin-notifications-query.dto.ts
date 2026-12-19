@@ -3,13 +3,50 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
-  IsString,
   Max,
   Min,
+  Validate,
+  ValidatorConstraint,
+  type ValidationArguments,
+  type ValidatorConstraintInterface,
 } from 'class-validator';
 import { NotificationStatus } from '@prisma/client';
+import {
+  NOTIFICATION_TYPES,
+  type NotificationType,
+} from '../../../prisma/prisma.service';
+
+const NOTIFICATION_CHANNELS = ['EMAIL', 'SMS'] as const;
+
+@ValidatorConstraint({ name: 'adminNotificationDateRange' })
+class AdminNotificationDateRangeConstraint implements ValidatorConstraintInterface {
+  validate(to: unknown, args: ValidationArguments): boolean {
+    const from = (args.object as AdminNotificationsQueryDto).from;
+    if (typeof from !== 'string' || typeof to !== 'string') {
+      return true;
+    }
+
+    const fromDate = new Date(from);
+    const toDate = new Date(to);
+    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+      return true;
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      toDate.setUTCDate(toDate.getUTCDate() + 1);
+      return fromDate < toDate;
+    }
+
+    return fromDate <= toDate;
+  }
+
+  defaultMessage(): string {
+    return '"from" must not be after "to".';
+  }
+}
 
 export class AdminNotificationsQueryDto {
   @ApiPropertyOptional({ minimum: 1, default: 1, example: 1 })
@@ -33,20 +70,22 @@ export class AdminNotificationsQueryDto {
   status?: NotificationStatus;
 
   @ApiPropertyOptional({
+    enum: NOTIFICATION_CHANNELS,
     description: 'Filter by channel (e.g. EMAIL, SMS)',
     example: 'EMAIL',
   })
   @IsOptional()
-  @IsString()
-  channel?: string;
+  @IsIn(NOTIFICATION_CHANNELS)
+  channel?: (typeof NOTIFICATION_CHANNELS)[number];
 
   @ApiPropertyOptional({
+    enum: NOTIFICATION_TYPES,
     description: 'Filter by notification type',
-    example: 'DELIVERY_CONFIRMATION',
+    example: 'DELIVERED',
   })
   @IsOptional()
-  @IsString()
-  type?: string;
+  @IsIn(NOTIFICATION_TYPES)
+  type?: NotificationType;
 
   @ApiPropertyOptional({
     description: 'Filter by date from (ISO 8601)',
@@ -62,5 +101,6 @@ export class AdminNotificationsQueryDto {
   })
   @IsOptional()
   @IsDateString()
+  @Validate(AdminNotificationDateRangeConstraint)
   to?: string;
 }

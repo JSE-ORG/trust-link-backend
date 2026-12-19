@@ -21,16 +21,20 @@ export type EscrowState =
   | 'DISPUTED'
   | 'REFUNDED'
   | 'CANCELLED';
-export type NotificationType =
-  | 'FUNDED'
-  | 'SHIPPED'
-  | 'DELIVERED'
-  | 'DISPUTED'
-  | 'COMPLETED'
-  | 'REFUNDED'
-  | 'CANCELLED'
-  | 'DELAYED'
-  | 'EXCEPTION';
+export const NOTIFICATION_TYPES = [
+  'FUNDED',
+  'SHIPPED',
+  'DELIVERED',
+  'DISPUTED',
+  'COMPLETED',
+  'REFUNDED',
+  'CANCELLED',
+  'DELAYED',
+  'EXCEPTION',
+  'RELEASE_REMINDER',
+  'SHIP_REMINDER',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type DisputeState =
   'OPEN' | 'UNDER_REVIEW' | 'RESOLVED' | 'CANCELLED' | 'ABANDONED';
 
@@ -104,6 +108,9 @@ export interface VendorTrackingSettingsRecord {
   notifyOnDelivery: boolean;
   notifyOnDelay: boolean;
   notifyOnException: boolean;
+  notifyOnCancellation: boolean;
+  notifyOnRelease: boolean;
+  notifyOnRefund: boolean;
   delayThresholdHours: number;
   deliveryConfirmation: boolean;
   requireSignature: boolean;

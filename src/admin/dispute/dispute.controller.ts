@@ -66,6 +66,17 @@ export class DisputeController {
     return this.disputeService.getDisputes(query);
   }
 
+  @ApiOperation({ summary: 'Get dispute detail (admin only)' })
+  @ApiResponse({ status: 200, description: 'Dispute and escrow detail returned.' })
+  @ApiResponse({ status: 404, description: 'Dispute not found.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('disputes/:id')
+  getDisputeDetail(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): ReturnType<DisputeService['getDisputeDetail']> {
+    return this.disputeService.getDisputeDetail(id);
+  }
+
   /**
    * Resolves an open dispute by releasing funds to vendor or refunding buyer.
    *

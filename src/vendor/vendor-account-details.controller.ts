@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -71,6 +71,32 @@ export class VendorAccountDetailsController {
     @CurrentUser() user: AuthUser,
   ): Promise<VendorAccountDetailsResponseDto> {
     const details = await this.service.upsertDetails(user.address, dto);
+    return VendorAccountDetailsResponseDto.fromRecord(details);
+  }
+
+  /**
+   * Submits the vendor's account details for verification review (#1381).
+   * Sets kycStatus to PENDING so admins can see who is waiting.
+   *
+   * @param user - Authenticated vendor
+   * @returns Updated vendor account details with masked sensitive fields
+   * @authentication Requires valid SEP-10 JWT (vendor)
+   */
+  @ApiOperation({ summary: 'Request vendor verification' })
+  @ApiResponse({
+    status: 200,
+    description: 'Verification requested.',
+    type: VendorAccountDetailsResponseDto,
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 404, description: 'Account details not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @ApiResponse({ status: 500, description: 'Internal server error.' })
+  @Post('request-verification')
+  async requestVerification(
+    @CurrentUser() user: AuthUser,
+  ): Promise<VendorAccountDetailsResponseDto> {
+    const details = await this.service.requestVerification(user.address);
     return VendorAccountDetailsResponseDto.fromRecord(details);
   }
 }

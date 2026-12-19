@@ -174,6 +174,28 @@ describe('GET /admin/disputes filters integration (issue #53)', () => {
     expect(body.hasNextPage).toBe(false);
   });
 
+  it('returns the dispute detail with its related escrow for an admin', async () => {
+    const res = await request(httpServer())
+      .get('/admin/disputes/dispute-1')
+      .set('Authorization', `Bearer ${adminJwt()}`)
+      .expect(200);
+
+    expect(res.body).toEqual(
+      expect.objectContaining({
+        dispute: expect.objectContaining({
+          id: 'dispute-1',
+          escrowId: 'escrow-1',
+          status: 'OPEN',
+        }),
+        escrow: expect.objectContaining({
+          id: 'escrow-1',
+          state: 'DISPUTED',
+          itemName: 'Item 1',
+        }),
+      }),
+    );
+  });
+
   it('filters disputes by status', async () => {
     const res = await request(httpServer())
       .get('/admin/disputes')
