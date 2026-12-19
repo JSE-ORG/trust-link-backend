@@ -41,6 +41,7 @@ model Escrow {
   buyerAddress           String
   vendorAddress          String
   state                  EscrowState    @default(CREATED)
+  tags                   String[]       @default([])
   trackingId             String?
   /// Logistics carrier for this escrow's tracking ID (e.g. "GIGL").
   /// Null on existing rows created before this column was added; callers
@@ -72,6 +73,7 @@ model Escrow {
   @@index([buyerAddress])
   @@index([vendorAddress, state])
   @@index([vendorAddress, itemRef], map: "Escrow_vendorAddress_itemRef_idx")
+  @@index([vendorAddress, tags], type: Gin, map: "Escrow_vendorAddress_tags_gin_idx")
   @@index([state, trackingId])
   @@index([state, trackingCheckedAt])
   @@index([state, createdAt])

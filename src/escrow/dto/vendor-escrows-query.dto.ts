@@ -1,17 +1,38 @@
 import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
+  IsDecimal,
   IsEnum,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
+  Validate,
+  ValidateIf,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { EscrowStateEnum } from '../../common/enums/escrow-state.enum';
+import { supportedCurrencies } from '../../config/supported-currencies';
+
+@ValidatorConstraint({ name: 'isValidAmountRange', async: false })
+export class IsValidAmountRange implements ValidatorConstraintInterface {
+  validate(obj: VendorEscrowsQueryDto): boolean {
+    if (!obj.minAmount || !obj.maxAmount) return true;
+    const min = parseFloat(obj.minAmount);
+    const max = parseFloat(obj.maxAmount);
+    return min <= max;
+  }
+
+  defaultMessage(): string {
+    return 'minAmount cannot be greater than maxAmount';
+  }
+}
 
 /** Splits a comma-separated query value into a trimmed, non-empty list; a single value behaves as before. */
 function splitCommaList({ value }: { value: unknown }): unknown {
@@ -24,9 +45,11 @@ function splitCommaList({ value }: { value: unknown }): unknown {
 
 /**
  * Query parameters for GET /vendor/escrows, GET /vendor/escrows/export and
- * GET /buyer/escrows. Supports filtering by state, creation date, buyer and
- * search text, sorting by date or amount, and page-based pagination.
+ * GET /buyer/escrows. Supports filtering by state, creation date, buyer,
+ * search text, currency, amount range, and tags; supports sorting by date
+ * or amount, and page-based pagination.
  */
+@Validate(IsValidAmountRange)
 export class VendorEscrowsQueryDto {
   @ApiPropertyOptional({
     description:
@@ -90,6 +113,46 @@ export class VendorEscrowsQueryDto {
   @IsString()
   @MaxLength(128)
   q?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by currency code (one of SUPPORTED_CURRENCIES).',
+    example: 'USDC',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  currency?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by minimum amount (inclusive).',
+    example: '100.00',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (value !== undefined && value !== '' ? value : undefined))
+  @IsDecimal({ decimal_digits: '1,8' }, { message: 'minAmount must be a valid decimal with up to 8 decimal places' })
+  minAmount?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by maximum amount (inclusive).',
+    example: '1000.00',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (value !== undefined && value !== '' ? value : undefined))
+  @IsDecimal({ decimal_digits: '1,8' }, { message: 'maxAmount must be a valid decimal with up to 8 decimal places' })
+  maxAmount?: string;
+
+  @ApiPropertyOptional({
+    description: 'Filter by one or more tags (comma-separated, e.g. "wholesale,priority").',
+    example: 'wholesale,priority',
+  })
+  @IsOptional()
+  @Transform(splitCommaList)
+  @IsString({ each: true, message: 'Each tag must be a string' })
+  @Matches(/^[a-z0-9-]{1,30}$/, {
+    each: true,
+    message: 'Each tag must be 1-30 lowercase letters, digits, or hyphens',
+  })
+  tags?: string[];
 
   @ApiPropertyOptional({
     description: 'Field to sort the results by.',
