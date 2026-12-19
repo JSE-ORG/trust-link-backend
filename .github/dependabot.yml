@@ -57,6 +57,27 @@ updates:
           - "minor"
           - "patch"
 
+  # ── Docker ───────────────────────────────────────────────────────────────────
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+    commit-message:
+      prefix: "chore(docker)"
+      include: "scope"
+    groups:
+      docker-base-image:
+        update-types:
+          - "minor"
+          - "patch"
+
   # Note: Dependabot security updates are a repository setting (Settings > Code security
   # and analysis) and are not configured here in dependabot.yml. They take no schedule,
   # labels, or commit-message prefix.

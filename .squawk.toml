@@ -1,0 +1,14 @@
+excluded_rules = [
+  "prefer-text-field",
+  "prefer-big-int",
+]
+
+[rules.disallowed_statements]
+disallowed = [
+  "DROP TABLE",
+  "DROP COLUMN",
+]
+
+# Fail on dropping NOT NULL without a default, in-place column renames,
+# and non-CONCURRENTLY index creation.
+assume_in_transaction = true
