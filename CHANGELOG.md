@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vendor analytics chart interval parameter supporting day, week (Monday start), and month bucketing with zero-transaction gap filling.
 - Average shipping and delivery duration statistics (`averageHoursToShip` and `averageHoursToDeliver`) in vendor analytics stats.
 - Database reset safety guard (`scripts/assert-local-db.cjs`) preventing accidental `npm run db:reset` execution against non-local databases.
+- `PATCH /admin/disputes/:id/review` moves an `OPEN` dispute to `UNDER_REVIEW`, records which admin picked it up, and writes a `DISPUTE_UNDER_REVIEW` audit log entry.
+- Resolving a dispute now records the outcome (`RELEASE` or `REFUND`), an optional admin `note` (up to 2000 characters) and the resolving admin. `GET /escrow/:id/dispute` returns `resolution` and `resolutionNote` to the buyer and vendor; the resolving admin is not exposed to them.
+- `POST /escrow/:id/dispute/response` lets the party that did not open a dispute give their account once, while it is `OPEN` or `UNDER_REVIEW`. The response is returned by `GET /escrow/:id/dispute` and the admin dispute list, and the admin is emailed. Disputes now record who opened them (`openedByRole`).
+- Dispute message threads: `GET`/`POST /escrow/:id/dispute/messages` for the buyer and vendor, and `GET`/`POST /admin/disputes/:id/messages` for admins. Posting closes once the dispute is resolved. Other participants are emailed at most once per thread per 10 minutes.
+- Optional `SENDGRID_TEMPLATE_DISPUTE_RESPONSE` and `SENDGRID_TEMPLATE_DISPUTE_MESSAGE` configuration for the two new dispute emails.
 
 ### Changed
 
