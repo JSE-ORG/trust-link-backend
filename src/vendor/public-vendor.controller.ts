@@ -4,6 +4,7 @@ import {
   forwardRef,
   Get,
   Inject,
+  Optional,
   NotFoundException,
   Param,
 } from '@nestjs/common';
@@ -12,6 +13,9 @@ import { isValidStellarPublicKey } from '../stellar/key-validation';
 import { EscrowRepository } from '../escrow/escrow.repository';
 import { VendorProfileRepository } from './vendor-profile.repository';
 import { PublicVendorProfileDto } from './dto/public-vendor-profile.dto';
+import { CacheService } from '../cache/cache.service';
+
+const PUBLIC_VENDOR_CACHE_TTL_SECONDS = 60;
 
 @ApiTags('Vendors')
 @Controller('vendors')
@@ -20,6 +24,7 @@ export class PublicVendorController {
     private readonly vendorProfileRepository: VendorProfileRepository,
     @Inject(forwardRef(() => EscrowRepository))
     private readonly escrowRepository: EscrowRepository,
+    @Optional() private readonly cache?: CacheService,
   ) {}
 
   @ApiOperation({
@@ -48,6 +53,10 @@ export class PublicVendorController {
       throw new BadRequestException('Invalid Stellar address');
     }
 
+    const cacheKey = `public-vendor-profile:${address}`;
+    const cached = await this.cache?.get<PublicVendorProfileDto>(cacheKey);
+    if (cached) return cached;
+
     const vendor = await this.vendorProfileRepository.findByAddress(address);
     if (!vendor) {
       throw new NotFoundException(`Vendor with address ${address} not found`);
@@ -55,12 +64,14 @@ export class PublicVendorController {
 
     const stats = await this.escrowRepository.getVendorPublicStats(address);
 
-    return {
+    const result = {
       businessName: vendor.businessName,
       description: vendor.description,
       memberSince: vendor.createdAt,
       completedEscrows: stats.completedEscrows,
       disputeRate: stats.disputeRate,
     };
+    await this.cache?.set(cacheKey, result, PUBLIC_VENDOR_CACHE_TTL_SECONDS);
+    return result;
   }
 }
