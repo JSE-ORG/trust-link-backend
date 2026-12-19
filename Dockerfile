@@ -1,5 +1,5 @@
 # Build stage
-FROM node:22-alpine AS builder
+FROM node:25-alpine AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ ARG DATABASE_URL=postgresql://dummy:dummy@localhost:5432/dummy
 RUN DATABASE_URL=$DATABASE_URL npx prisma generate && npm run build
 
 # Production stage
-FROM node:22-alpine AS production
+FROM node:25-alpine AS production
 
 ARG GIT_SHA=unknown
 ENV GIT_SHA=${GIT_SHA}
