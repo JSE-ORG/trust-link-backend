@@ -33,6 +33,7 @@ import {
   isContactEncryptionConfigured,
 } from '../common/sanitization/contact-encryption.util';
 import { TracingService } from '../tracing/tracing.service';
+import { WebhooksService } from '../vendor-webhooks/webhooks.service';
 import {
   EscrowListPage,
   EscrowListQuery,
@@ -129,6 +130,8 @@ export class EscrowService {
     private readonly disputeRepository?: DisputeRepository,
     @Optional()
     private readonly configService?: ConfigService,
+    @Optional()
+    private readonly webhooksService?: WebhooksService,
   ) {}
 
   /**
@@ -824,6 +827,13 @@ export class EscrowService {
     this.notificationsService
       .notifyCancelled(cancelled)
       .catch((err) => this.logger.error('notifyCancelled failed', err));
+    this.webhooksService?.dispatchEscrowEvent(
+      cancelled.vendorAddress,
+      'CANCELLED',
+      cancelled,
+    ).catch((err) =>
+      this.logger.error('dispatchEscrowEvent failed', err),
+    );
     return cancelled;
   }
 
@@ -895,6 +905,13 @@ export class EscrowService {
       this.notificationsService
         .notifyCancelled(cancelled)
         .catch((err) => this.logger.error('notifyCancelled failed', err));
+      this.webhooksService?.dispatchEscrowEvent(
+        cancelled.vendorAddress,
+        'CANCELLED',
+        cancelled,
+      ).catch((err) =>
+        this.logger.error('dispatchEscrowEvent failed', err),
+      );
       return cancelled;
     }
 
@@ -923,6 +940,13 @@ export class EscrowService {
     this.notificationsService
       .notifyCancelled(cancelled)
       .catch((err) => this.logger.error('notifyCancelled failed', err));
+    this.webhooksService?.dispatchEscrowEvent(
+      cancelled.vendorAddress,
+      'CANCELLED',
+      cancelled,
+    ).catch((err) =>
+      this.logger.error('dispatchEscrowEvent failed', err),
+    );
     return cancelled;
   }
 
@@ -1040,6 +1064,14 @@ export class EscrowService {
           error,
         );
       });
+
+      this.webhooksService?.dispatchEscrowEvent(
+        shipped.vendorAddress,
+        'SHIPPED',
+        shipped,
+      ).catch((err) =>
+        this.logger.error('dispatchEscrowEvent failed', err),
+      );
 
       this.logger.log(`Escrow ${escrowId} shipped successfully`);
       return shipped;
@@ -1217,6 +1249,13 @@ export class EscrowService {
         this.notificationsService
           .notifyFunded(funded)
           .catch((err) => this.logger.error('notifyFunded failed', err));
+        this.webhooksService?.dispatchEscrowEvent(
+          funded.vendorAddress,
+          'FUNDED',
+          funded,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1232,6 +1271,13 @@ export class EscrowService {
         this.notificationsService
           .notifyShipped(shipped)
           .catch((err) => this.logger.error('notifyShipped failed', err));
+        this.webhooksService?.dispatchEscrowEvent(
+          shipped.vendorAddress,
+          'SHIPPED',
+          shipped,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1243,6 +1289,13 @@ export class EscrowService {
         this.notificationsService
           .notifyCompleted(completed)
           .catch((err) => this.logger.error('notifyCompleted failed', err));
+        this.webhooksService?.dispatchEscrowEvent(
+          completed.vendorAddress,
+          'COMPLETED',
+          completed,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1255,6 +1308,13 @@ export class EscrowService {
         this.notificationsService
           .notifyCancelled(cancelled)
           .catch((err) => this.logger.error('notifyCancelled failed', err));
+        this.webhooksService?.dispatchEscrowEvent(
+          cancelled.vendorAddress,
+          'CANCELLED',
+          cancelled,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1279,6 +1339,13 @@ export class EscrowService {
         this.notificationsService
           .notifyDisputed(disputed)
           .catch((err) => this.logger.error('notifyDisputed failed', err));
+        this.webhooksService?.dispatchEscrowEvent(
+          disputed.vendorAddress,
+          'DISPUTED',
+          disputed,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1305,6 +1372,13 @@ export class EscrowService {
             .catch((err) =>
               this.logger.error('notifyRefunded(dispute refund) failed', err),
             );
+          this.webhooksService?.dispatchEscrowEvent(
+            refunded.vendorAddress,
+            'REFUNDED',
+            refunded,
+          ).catch((err) =>
+            this.logger.error('dispatchEscrowEvent failed', err),
+          );
           return { skipped: false };
         }
 
@@ -1314,6 +1388,13 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyCompleted(dispute resolved) failed', err),
           );
+        this.webhooksService?.dispatchEscrowEvent(
+          resolved.vendorAddress,
+          'COMPLETED',
+          resolved,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1334,6 +1415,13 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyCompleted(auto-released) failed', err),
           );
+        this.webhooksService?.dispatchEscrowEvent(
+          released.vendorAddress,
+          'COMPLETED',
+          released,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1347,6 +1435,13 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyCancelled(auto) failed', err),
           );
+        this.webhooksService?.dispatchEscrowEvent(
+          cancelled.vendorAddress,
+          'CANCELLED',
+          cancelled,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1360,6 +1455,13 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyRefunded(expired) failed', err),
           );
+        this.webhooksService?.dispatchEscrowEvent(
+          refunded.vendorAddress,
+          'REFUNDED',
+          refunded,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 
@@ -1373,6 +1475,13 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyRefunded(refund-approved) failed', err),
           );
+        this.webhooksService?.dispatchEscrowEvent(
+          refunded.vendorAddress,
+          'REFUNDED',
+          refunded,
+        ).catch((err) =>
+          this.logger.error('dispatchEscrowEvent failed', err),
+        );
         return { skipped: false };
       }
 

@@ -68,10 +68,9 @@ model Escrow {
   events                 EscrowEvent[]
 
   @@unique([vendorAddress, itemRef])
-  @@index([vendorAddress])
-  @@index([buyerAddress])
+  @@index([vendorAddress, createdAt])
   @@index([vendorAddress, state])
-  @@index([vendorAddress, itemRef], map: "Escrow_vendorAddress_itemRef_idx")
+  @@index([buyerAddress])
   @@index([state, trackingId])
   @@index([state, trackingCheckedAt])
   @@index([state, createdAt])
