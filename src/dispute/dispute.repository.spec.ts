@@ -225,4 +225,110 @@ describe('DisputeRepository', () => {
       expect(reloaded?.resolvedAt).toEqual(resolvedAt);
     });
   });
+
+  describe('dispute workflow writes (#1392-#1395)', () => {
+    async function newDispute(ref: string) {
+      const escrow = await escrowRepo.create(
+        {
+          itemName: 'Widget',
+          itemRef: ref,
+          amount: 100,
+          currency: 'USDC',
+          buyerAddress: 'buyer',
+        },
+        'vendor',
+      );
+      return disputeRepo.create({
+        escrowId: escrow.id,
+        reason: 'DAMAGED_ITEM',
+        openedBy: 'buyer',
+        openedByRole: 'BUYER',
+      });
+    }
+
+    it('create() records who opened the dispute', async () => {
+      const dispute = await newDispute('REF-WF-1');
+      expect(dispute.openedBy).toBe('buyer');
+      expect(dispute.openedByRole).toBe('BUYER');
+    });
+
+    it('updateIfStatus() only writes while the status matches', async () => {
+      const dispute = await newDispute('REF-WF-2');
+
+      await expect(
+        disputeRepo.updateIfStatus(dispute.id, ['OPEN'], {
+          status: 'UNDER_REVIEW',
+          reviewedBy: 'admin',
+        }),
+      ).resolves.toBe(true);
+      // The second admin loses: the dispute is no longer OPEN.
+      await expect(
+        disputeRepo.updateIfStatus(dispute.id, ['OPEN'], {
+          status: 'UNDER_REVIEW',
+          reviewedBy: 'other-admin',
+        }),
+      ).resolves.toBe(false);
+
+      const reloaded = await disputeRepo.findById(dispute.id);
+      expect(reloaded?.status).toBe('UNDER_REVIEW');
+      expect(reloaded?.reviewedBy).toBe('admin');
+    });
+
+    it('recordResponse() accepts one response, and none once closed', async () => {
+      const dispute = await newDispute('REF-WF-3');
+      const response = {
+        responseDescription: 'Packed with care.',
+        responseEvidenceUrls: ['https://example.test/a.jpg'],
+        respondedBy: 'vendor',
+        respondedByRole: 'VENDOR' as const,
+        respondedAt: new Date(),
+      };
+
+      await expect(
+        disputeRepo.recordResponse(dispute.id, response),
+      ).resolves.toBe(true);
+      await expect(
+        disputeRepo.recordResponse(dispute.id, {
+          ...response,
+          responseDescription: 'Overwrite attempt.',
+        }),
+      ).resolves.toBe(false);
+      expect(
+        (await disputeRepo.findById(dispute.id))?.responseDescription,
+      ).toBe('Packed with care.');
+
+      const closed = await newDispute('REF-WF-4');
+      await disputeRepo.update({
+        where: { id: closed.id },
+        data: { status: 'RESOLVED' },
+      });
+      await expect(
+        disputeRepo.recordResponse(closed.id, response),
+      ).resolves.toBe(false);
+    });
+
+    it('claimMessageNotification() allows one claim per window', async () => {
+      const dispute = await newDispute('REF-WF-5');
+      const t0 = new Date('2026-06-01T12:00:00.000Z');
+      const windowMs = 10 * 60 * 1000;
+
+      await expect(
+        disputeRepo.claimMessageNotification(dispute.id, t0, windowMs),
+      ).resolves.toBe(true);
+      await expect(
+        disputeRepo.claimMessageNotification(
+          dispute.id,
+          new Date(t0.getTime() + windowMs - 1),
+          windowMs,
+        ),
+      ).resolves.toBe(false);
+      await expect(
+        disputeRepo.claimMessageNotification(
+          dispute.id,
+          new Date(t0.getTime() + windowMs),
+          windowMs,
+        ),
+      ).resolves.toBe(true);
+    });
+  });
 });

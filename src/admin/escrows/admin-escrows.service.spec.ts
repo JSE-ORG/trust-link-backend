@@ -183,6 +183,19 @@ describe('AdminEscrowsService', () => {
         resolvedAt: null,
         createdAt: new Date('2026-01-02T00:00:00.000Z'),
         updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+        openedBy: null,
+        openedByRole: null,
+        reviewedBy: null,
+        reviewStartedAt: null,
+        resolution: null,
+        resolutionNote: null,
+        resolvedBy: null,
+        responseDescription: null,
+        responseEvidenceUrls: [],
+        respondedBy: null,
+        respondedByRole: null,
+        respondedAt: null,
+        messagesNotifiedAt: null,
       };
       repo.findByIdWithDispute.mockResolvedValue({ escrow, dispute });
 

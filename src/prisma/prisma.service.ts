@@ -33,6 +33,8 @@ export const NOTIFICATION_TYPES = [
   'EXCEPTION',
   'RELEASE_REMINDER',
   'SHIP_REMINDER',
+  'DISPUTE_RESPONSE',
+  'DISPUTE_MESSAGE',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type DisputeState =
@@ -85,6 +87,9 @@ export interface VendorProfileRecord {
   updatedAt: Date;
 }
 
+/** Role of a dispute participant: who opened, responded or wrote a message. */
+export type DisputeParticipantRole = 'BUYER' | 'VENDOR' | 'ADMIN';
+
 export interface DisputeRecord {
   id: string;
   escrowId: string;
@@ -95,6 +100,28 @@ export interface DisputeRecord {
   resolvedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  openedBy: string | null;
+  openedByRole: string | null;
+  reviewedBy: string | null;
+  reviewStartedAt: Date | null;
+  resolution: string | null;
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  responseDescription: string | null;
+  responseEvidenceUrls: string[];
+  respondedBy: string | null;
+  respondedByRole: string | null;
+  respondedAt: Date | null;
+  messagesNotifiedAt: Date | null;
+}
+
+export interface DisputeMessageRecord {
+  id: string;
+  disputeId: string;
+  authorAddress: string;
+  authorRole: DisputeParticipantRole;
+  body: string;
+  createdAt: Date;
 }
 
 export interface VendorTrackingSettingsRecord {
