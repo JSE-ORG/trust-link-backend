@@ -6,6 +6,7 @@ import { AdminGuard } from '../guards/admin.guard';
 import { VendorProfileRepository } from '../../vendor/vendor-profile.repository';
 import { AnalyticsService } from '../../vendor/analytics/analytics.service';
 import { VendorAccountDetailsRepository } from '../../vendor/vendor-account-details.repository';
+import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AdminVendorsController } from './admin-vendors.controller';
 
 describe('AdminVendorsController (#1152)', () => {
@@ -31,14 +32,19 @@ describe('AdminVendorsController (#1152)', () => {
   >;
   const accountDetailsRepository = {
     findByVendorAddress: jest.fn(),
+    upsert: jest.fn(),
   } as unknown as jest.Mocked<
-    Pick<VendorAccountDetailsRepository, 'findByVendorAddress'>
+    Pick<VendorAccountDetailsRepository, 'findByVendorAddress' | 'upsert'>
   >;
+  const auditLogService = {
+    append: jest.fn(),
+  } as unknown as jest.Mocked<Pick<AuditLogService, 'append'>>;
 
   const controller = new AdminVendorsController(
     vendorProfileRepository as unknown as VendorProfileRepository,
     analyticsService as unknown as AnalyticsService,
     accountDetailsRepository as unknown as VendorAccountDetailsRepository,
+    auditLogService as unknown as AuditLogService,
   );
 
   afterEach(() => jest.clearAllMocks());
@@ -186,6 +192,9 @@ describe('AdminVendorsController (#1152)', () => {
         notifyOnDelivery: true,
         notifyOnDelay: true,
         notifyOnException: true,
+        notifyOnCancellation: true,
+        notifyOnRelease: true,
+        notifyOnRefund: true,
         notificationChannels: ['EMAIL'],
         webhookUrl: null,
         enableTracking: true,
