@@ -23,6 +23,7 @@ import {
   ReplayFn,
   REPLAYING_STALE_THRESHOLD_MS,
 } from './dlq.types';
+import { failedTransactionsToCsv } from './dlq-csv';
 
 /** A date-only `to` (YYYY-MM-DD) includes that whole day. */
 function endOfRange(to: string): { lt: Date } | { lte: Date } {
@@ -105,33 +106,12 @@ export class DlqService implements OnModuleInit, OnModuleDestroy {
   async list(
     query: ListFailedTransactionsQuery = {},
   ): Promise<PaginatedFailedTransactions> {
-    if (query.from && query.to) {
-      const fromTime = new Date(query.from).getTime();
-      const toDate = new Date(query.to);
-      const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(query.to);
-      const toTime = isDateOnly
-        ? toDate.getTime() + 86_400_000
-        : toDate.getTime();
-      if (isDateOnly ? fromTime >= toTime : fromTime > toTime) {
-        throw new BadRequestException('from must not be after to');
-      }
-    }
-
     const page = Math.max(1, Number(query.page) || 1);
     const rawLimit = Number(query.limit) || 20;
     const limit = Math.min(100, Math.max(1, rawLimit));
     const skip = (page - 1) * limit;
 
-    const where: FailedTransactionFilter = {};
-    if (query.status) where.status = query.status;
-    if (query.operation) where.operation = query.operation;
-    if (query.escrowId) where.escrowId = query.escrowId;
-    if (query.from || query.to) {
-      where.createdAt = {
-        ...(query.from ? { gte: new Date(query.from) } : {}),
-        ...(query.to ? endOfRange(query.to) : {}),
-      };
-    }
+    const where = this.buildFilter(query);
 
     const [records, total] = await Promise.all([
       this.failedTransactions.findMany({ where, skip, take: limit }),
@@ -139,6 +119,14 @@ export class DlqService implements OnModuleInit, OnModuleDestroy {
     ]);
 
     return buildPaginatedEnvelope(records, total, page, limit);
+  }
+
+  /** Exports all DLQ records matching the list filters, without pagination. */
+  async exportCsv(query: ListFailedTransactionsQuery = {}): Promise<string> {
+    const records = await this.failedTransactions.findMany({
+      where: this.buildFilter(query),
+    });
+    return failedTransactionsToCsv(records);
   }
 
   async summary(): Promise<DlqSummary> {
@@ -278,5 +266,33 @@ export class DlqService implements OnModuleInit, OnModuleDestroy {
 
   private async requireRecord(id: string): Promise<FailedTransactionRecord> {
     return this.get(id);
+  }
+
+  private buildFilter(
+    query: ListFailedTransactionsQuery,
+  ): FailedTransactionFilter {
+    if (query.from && query.to) {
+      const fromTime = new Date(query.from).getTime();
+      const toDate = new Date(query.to);
+      const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(query.to);
+      const toTime = isDateOnly
+        ? toDate.getTime() + 86_400_000
+        : toDate.getTime();
+      if (isDateOnly ? fromTime >= toTime : fromTime > toTime) {
+        throw new BadRequestException('from must not be after to');
+      }
+    }
+
+    const where: FailedTransactionFilter = {};
+    if (query.status) where.status = query.status;
+    if (query.operation) where.operation = query.operation;
+    if (query.escrowId) where.escrowId = query.escrowId;
+    if (query.from || query.to) {
+      where.createdAt = {
+        ...(query.from ? { gte: new Date(query.from) } : {}),
+        ...(query.to ? endOfRange(query.to) : {}),
+      };
+    }
+    return where;
   }
 }

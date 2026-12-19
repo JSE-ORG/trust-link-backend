@@ -161,4 +161,44 @@ describe('Admin notifications integration (issue #1169)', () => {
     expect(resDelivered.body.total).toBe(1);
     expect(resDelivered.body.data[0].type).toBe('DELIVERED');
   });
+
+  it('rejects unsupported channel and type values and reversed date ranges', async () => {
+    for (const query of [
+      'channel=emial',
+      'type=UNKNOWN',
+      'from=2026-06-01&to=2026-05-31',
+    ]) {
+      await request(app.getHttpServer())
+        .get(`/admin/notifications?${query}`)
+        .set('Authorization', bearer(adminAddress, { role: 'admin' }))
+        .expect(400);
+    }
+  });
+
+  it('includes the full date-only upper-bound day', async () => {
+    const lastInstant = new Date('2026-05-31T23:59:59.999Z');
+    const nextDay = new Date('2026-06-01T00:00:00.000Z');
+    await Promise.all(
+      [lastInstant, nextDay].map((createdAt) =>
+        prisma.notification.create({
+          data: {
+            escrowId,
+            type: 'FUNDED',
+            channel: 'EMAIL',
+            recipientAddress: 'buyer@example.com',
+            message: 'Date filter fixture',
+            createdAt,
+          },
+        }),
+      ),
+    );
+
+    const response = await request(app.getHttpServer())
+      .get('/admin/notifications?to=2026-05-31')
+      .set('Authorization', bearer(adminAddress, { role: 'admin' }))
+      .expect(200);
+
+    expect(response.body.total).toBe(1);
+    expect(response.body.data[0].createdAt).toBe(lastInstant.toISOString());
+  });
 });

@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Buyer escrow listing (`GET /buyer/escrows`) and buyer CSV export (`GET /buyer/escrows/export`).
 - Escrow list filters (`vendorAddress`, multi-state comma-separated filtering) and CSV export across vendor, buyer, and admin escrow endpoints.
 - Dedicated admin escrow routes (`GET /admin/escrows`, `GET /admin/escrows/:id`, and `GET /admin/escrows/export`) with UUID parameter validation, search, and sorting.
+- Admin vendor detail route (`GET /admin/vendors/:address`) with profile, notification preferences, and escrow counts.
+- Admin vendor CSV export (`GET /admin/vendors/export`) using the vendor list filters and spreadsheet-safe cell escaping.
+- Admin DLQ CSV export (`GET /admin/dlq/export`) with list filters and an audit-log entry for each export.
 - Terminal Africa logistics provider client and integration alongside GIGL.
 - In-memory escrow read caching with configurable `ESCROW_CACHE_TTL_SECONDS` and automatic invalidation on state changes.
 - Exposed rate-limit headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `Retry-After`) in CORS responses.
@@ -35,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Admin notification date filters now include the full day for date-only upper bounds and reject invalid channels, types, and reversed ranges.
 - `dlq_size` is now an observable gauge read from the database (open records per `status`), so it is correct after a restart and never negative.
 - `GiglClient` now rejects 2xx responses whose body does not match the expected `GiglTrackingResponse` schema, surfacing them as `GiglInvalidResponseError` instead of leaking bad payloads downstream. The new behaviour is exercised by the unit-test suite added alongside this change.
 - Escrow listings for vendors and buyers are page-based, return newest records first, and default to 20 records per page.

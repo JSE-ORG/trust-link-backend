@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Controller,
   Get,
+  Header,
   NotFoundException,
   Param,
   Query,
@@ -16,18 +17,20 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { THROTTLE_WINDOW_MS } from '../../common/security/throttle.config';
+import { isValidStellarPublicKey } from '../../stellar/key-validation';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
 import { AdminGuard } from '../guards/admin.guard';
 import { VendorProfileRepository } from '../../vendor/vendor-profile.repository';
 import { AdminVendorsQueryDto } from './dto/admin-vendors-query.dto';
 import { AdminVendorsPaginatedResponseDto } from './dto/admin-vendors-response.dto';
+import { AdminVendorDetailResponseDto } from './dto/admin-vendor-detail-response.dto';
+import { adminVendorsToCsv } from './admin-vendors.csv';
 import { AnalyticsService } from '../../vendor/analytics/analytics.service';
 import { AnalyticsStatsResponse } from '../../vendor/analytics/analytics-stats.dto';
 import { ChartDataResponse } from '../../vendor/analytics/analytics.dto';
 import { ChartQueryDto } from '../../vendor/analytics/chart-query.dto';
 import { AnalyticsStatsQueryDto } from '../../vendor/analytics/analytics-stats-query.dto';
 import { VendorAccountDetailsRepository } from '../../vendor/vendor-account-details.repository';
-import { isValidStellarPublicKey } from '../../stellar/key-validation';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -63,6 +66,68 @@ export class AdminVendorsController {
     @Query() query: AdminVendorsQueryDto,
   ): Promise<AdminVendorsPaginatedResponseDto> {
     return this.vendorProfileRepository.listVendorsForAdmin(query);
+  }
+
+  /**
+   * Exports all matching admin vendor list rows as a CSV download.
+   *
+   * @param query Filters used by the vendor list. Pagination is ignored.
+   * @returns CSV file content.
+   */
+  @ApiOperation({ summary: 'Export vendors as CSV (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'CSV export of matching vendors.',
+    content: { 'text/csv': {} },
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 5, ttl: THROTTLE_WINDOW_MS } })
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="vendors.csv"')
+  @Get('export')
+  async exportVendors(@Query() query: AdminVendorsQueryDto): Promise<string> {
+    const vendors = await this.vendorProfileRepository.exportVendorsForAdmin(
+      query,
+    );
+    return adminVendorsToCsv(vendors);
+  }
+
+  /**
+   * Retrieves an admin-safe profile and summary for one vendor.
+   *
+   * @param address Stellar public address of the vendor.
+   * @returns Profile, notification preferences, and escrow counts.
+   */
+  @ApiOperation({ summary: 'Get vendor details (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Vendor details returned.',
+    type: AdminVendorDetailResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid Stellar address.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Vendor not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get(':address')
+  async getVendorDetails(
+    @Param('address') address: string,
+  ): Promise<AdminVendorDetailResponseDto> {
+    if (!isValidStellarPublicKey(address)) {
+      throw new BadRequestException(
+        'Address must be a valid Stellar public key',
+      );
+    }
+
+    const details =
+      await this.vendorProfileRepository.findAdminVendorDetails(address);
+    if (!details) {
+      throw new NotFoundException('Vendor not found');
+    }
+    return details;
   }
 
   /**

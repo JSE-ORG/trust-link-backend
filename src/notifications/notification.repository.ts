@@ -265,7 +265,13 @@ export class NotificationRepository {
       dateFilter.gte = new Date(query.from);
     }
     if (query?.to) {
-      dateFilter.lte = new Date(query.to);
+      const to = new Date(query.to);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(query.to)) {
+        to.setUTCDate(to.getUTCDate() + 1);
+        dateFilter.lt = to;
+      } else {
+        dateFilter.lte = to;
+      }
     }
     if (Object.keys(dateFilter).length > 0) {
       where.createdAt = dateFilter;

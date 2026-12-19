@@ -21,16 +21,18 @@ export type EscrowState =
   | 'DISPUTED'
   | 'REFUNDED'
   | 'CANCELLED';
-export type NotificationType =
-  | 'FUNDED'
-  | 'SHIPPED'
-  | 'DELIVERED'
-  | 'DISPUTED'
-  | 'COMPLETED'
-  | 'REFUNDED'
-  | 'CANCELLED'
-  | 'DELAYED'
-  | 'EXCEPTION';
+export const NOTIFICATION_TYPES = [
+  'FUNDED',
+  'SHIPPED',
+  'DELIVERED',
+  'DISPUTED',
+  'COMPLETED',
+  'REFUNDED',
+  'CANCELLED',
+  'DELAYED',
+  'EXCEPTION',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type DisputeState =
   'OPEN' | 'UNDER_REVIEW' | 'RESOLVED' | 'CANCELLED' | 'ABANDONED';
 

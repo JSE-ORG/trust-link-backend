@@ -265,5 +265,51 @@ describe('NotificationRepository', () => {
       expect(filtered.data[0].channel).toBe('SMS');
       expect(filtered.data[0].type).toBe('SHIPPED');
     });
+
+    it('includes the full UTC day for a date-only "to" filter', async () => {
+      const withinDay = new Date('2026-05-31T23:59:59.999Z');
+      const nextDay = new Date('2026-06-01T00:00:00.000Z');
+      await Promise.all(
+        [withinDay, nextDay].map((createdAt) =>
+          prisma.notification.create({
+            data: {
+              ...base,
+              escrowId,
+              channel: 'EMAIL',
+              createdAt,
+            },
+          }),
+        ),
+      );
+
+      const result = await repo.findAdminNotifications({ to: '2026-05-31' });
+
+      expect(result.total).toBe(1);
+      expect(result.data[0].createdAt).toEqual(withinDay);
+    });
+
+    it('uses a full timestamp as the inclusive upper bound', async () => {
+      const atUpperBound = new Date('2026-05-31T12:00:00.000Z');
+      const afterUpperBound = new Date('2026-05-31T12:00:00.001Z');
+      await Promise.all(
+        [atUpperBound, afterUpperBound].map((createdAt) =>
+          prisma.notification.create({
+            data: {
+              ...base,
+              escrowId,
+              channel: 'EMAIL',
+              createdAt,
+            },
+          }),
+        ),
+      );
+
+      const result = await repo.findAdminNotifications({
+        to: atUpperBound.toISOString(),
+      });
+
+      expect(result.total).toBe(1);
+      expect(result.data[0].createdAt).toEqual(atUpperBound);
+    });
   });
 });

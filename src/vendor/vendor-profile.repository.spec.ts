@@ -45,9 +45,13 @@ describe('VendorProfileRepository', () => {
     findUnique: jest.fn(),
     upsert: jest.fn(),
   };
+  const escrow = {
+    groupBy: jest.fn(),
+  };
   const prisma = {
     vendorProfile,
     vendorTrackingSettings,
+    escrow,
   } as unknown as PrismaService;
   const repository = new VendorProfileRepository(prisma);
 
@@ -270,6 +274,76 @@ describe('VendorProfileRepository', () => {
     ).resolves.toEqual(expected);
     expect(vendorTrackingSettings.findUnique).toHaveBeenCalledWith({
       where: { vendorAddress: 'vendor-1' },
+    });
+  });
+
+  describe('findAdminVendorDetails()', () => {
+    it('returns only profile, notification preferences, and the list escrow counts', async () => {
+      vendorProfile.findUnique.mockResolvedValue(profile);
+      vendorTrackingSettings.findUnique.mockResolvedValue(trackingSettings);
+      escrow.groupBy.mockResolvedValue([
+        {
+          vendorAddress: 'vendor-1',
+          state: 'COMPLETED',
+          _count: { _all: 2 },
+        },
+        {
+          vendorAddress: 'vendor-1',
+          state: 'DISPUTED',
+          _count: { _all: 1 },
+        },
+      ]);
+
+      const details = await repository.findAdminVendorDetails('vendor-1');
+
+      expect(details).toEqual({
+        profile: {
+          address: 'vendor-1',
+          businessName: 'Original',
+          email: null,
+          phone: null,
+          description: null,
+          createdAt: profile.createdAt,
+          updatedAt: profile.updatedAt,
+        },
+        notificationPreferences: {
+          notifyOnDelivery: false,
+          notifyOnDelay: false,
+          notifyOnException: false,
+          notificationChannels: ['SMS'],
+          webhookUrl: 'https://example.test/hook',
+          enableTracking: false,
+          delayThresholdHours: 36,
+          deliveryConfirmation: false,
+          trackingHistoryRetentionDays: 30,
+        },
+        escrowCount: 3,
+        completedCount: 2,
+        disputedCount: 1,
+      });
+      expect(vendorProfile.findUnique).toHaveBeenCalledWith({
+        where: { address: 'vendor-1' },
+        select: {
+          address: true,
+          businessName: true,
+          email: true,
+          phone: true,
+          description: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+      expect('bankAccountNumber' in (details?.profile ?? {})).toBe(false);
+    });
+
+    it('returns null without querying preferences or escrow counts when missing', async () => {
+      vendorProfile.findUnique.mockResolvedValue(null);
+
+      await expect(
+        repository.findAdminVendorDetails('missing'),
+      ).resolves.toBeNull();
+      expect(vendorTrackingSettings.findUnique).not.toHaveBeenCalled();
+      expect(escrow.groupBy).not.toHaveBeenCalled();
     });
   });
 });
