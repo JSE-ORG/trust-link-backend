@@ -201,6 +201,7 @@ describe('AdminVendorsController (#1152)', () => {
         delayThresholdHours: 24,
         deliveryConfirmation: true,
         trackingHistoryRetentionDays: 90,
+        webhookEvents: [],
       },
       escrowCount: 5,
       completedCount: 4,

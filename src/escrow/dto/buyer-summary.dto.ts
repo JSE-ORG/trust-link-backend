@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class BuyerSummaryDto {
   @ApiProperty({
-    description: 'Number of the buyer\'s escrows grouped by lifecycle state.',
+    description: "Number of the buyer's escrows grouped by lifecycle state.",
     additionalProperties: { type: 'number' },
     example: { FUNDED: 2, COMPLETED: 1 },
   })

@@ -134,7 +134,9 @@ describe('VendorEscrowsQueryDto currency filter', () => {
 
 describe('VendorEscrowsQueryDto amount filters', () => {
   it('accepts valid minAmount and maxAmount', async () => {
-    expect(await errors({ minAmount: '100.5', maxAmount: '1000.75' })).toHaveLength(0);
+    expect(
+      await errors({ minAmount: '100.5', maxAmount: '1000.75' }),
+    ).toHaveLength(0);
   });
 
   it('accepts minAmount without maxAmount', async () => {
@@ -148,11 +150,15 @@ describe('VendorEscrowsQueryDto amount filters', () => {
   it('rejects minAmount > maxAmount', async () => {
     const errs = await errors({ minAmount: '1000', maxAmount: '100' });
     expect(errs.length).toBeGreaterThan(0);
-    expect(errs.some((e) => /minAmount cannot be greater than maxAmount/i.test(e))).toBe(true);
+    expect(
+      errs.some((e) => /minAmount cannot be greater than maxAmount/i.test(e)),
+    ).toBe(true);
   });
 
   it('allows minAmount = maxAmount', async () => {
-    expect(await errors({ minAmount: '100', maxAmount: '100' })).toHaveLength(0);
+    expect(await errors({ minAmount: '100', maxAmount: '100' })).toHaveLength(
+      0,
+    );
   });
 
   it('rejects invalid decimal format for minAmount', async () => {
@@ -206,7 +212,9 @@ describe('VendorEscrowsQueryDto tags filter', () => {
   });
 
   it('rejects tag longer than 30 chars', async () => {
-    const errs = await errors({ tags: 'this-is-a-very-long-tag-name-that-exceeds-thirty' });
+    const errs = await errors({
+      tags: 'this-is-a-very-long-tag-name-that-exceeds-thirty',
+    });
     expect(errs.length).toBeGreaterThan(0);
   });
 

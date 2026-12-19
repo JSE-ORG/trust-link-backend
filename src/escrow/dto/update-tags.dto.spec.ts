@@ -49,7 +49,9 @@ describe('UpdateTagsDto', () => {
   });
 
   it('accepts tags with hyphens', async () => {
-    expect(await errors({ tags: ['high-priority', 'next-day'] })).toHaveLength(0);
+    expect(await errors({ tags: ['high-priority', 'next-day'] })).toHaveLength(
+      0,
+    );
   });
 
   it('accepts tags with digits', async () => {
@@ -62,7 +64,9 @@ describe('UpdateTagsDto', () => {
   });
 
   it('rejects tag longer than 30 chars', async () => {
-    const errs = await errors({ tags: ['this-is-a-very-long-tag-name-that-exceeds-thirty-characters'] });
+    const errs = await errors({
+      tags: ['this-is-a-very-long-tag-name-that-exceeds-thirty-characters'],
+    });
     expect(errs.length).toBeGreaterThan(0);
   });
 

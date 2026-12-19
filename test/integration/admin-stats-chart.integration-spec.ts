@@ -1,4 +1,4 @@
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
@@ -10,8 +10,6 @@ describe('GET /admin/stats/chart', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let adminAuth: string;
-
-  const ADMIN_ADDRESS = 'GBADMINCHART0000000000000000000000000000000000000000';
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -78,9 +76,7 @@ describe('GET /admin/stats/chart', () => {
   });
 
   it('requires authentication', async () => {
-    await request(app.getHttpServer())
-      .get('/admin/stats/chart')
-      .expect(401);
+    await request(app.getHttpServer()).get('/admin/stats/chart').expect(401);
   });
 
   it('forbids non-admin', async () => {

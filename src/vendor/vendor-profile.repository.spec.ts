@@ -239,7 +239,12 @@ describe('VendorProfileRepository', () => {
     });
     expect(vendorTrackingSettings.upsert).toHaveBeenCalledWith({
       where: { vendorAddress: 'vendor-1' },
-      create: { vendorAddress: 'vendor-1', ...expectedCreate },
+      // #1500 — webhookEvents defaults to [] (every event) on create.
+      create: {
+        vendorAddress: 'vendor-1',
+        webhookEvents: [],
+        ...expectedCreate,
+      },
       update: expectedUpdate,
     });
   });
@@ -261,6 +266,7 @@ describe('VendorProfileRepository', () => {
         delayThresholdHours: 24,
         deliveryConfirmation: true,
         trackingHistoryRetentionDays: 90,
+        webhookEvents: [],
       },
     ],
     [
@@ -279,6 +285,7 @@ describe('VendorProfileRepository', () => {
         delayThresholdHours: 36,
         deliveryConfirmation: false,
         trackingHistoryRetentionDays: 30,
+        webhookEvents: [],
       },
     ],
   ])('%s', async (_name, settings, expected) => {
@@ -334,6 +341,7 @@ describe('VendorProfileRepository', () => {
           delayThresholdHours: 36,
           deliveryConfirmation: false,
           trackingHistoryRetentionDays: 30,
+          webhookEvents: [],
         },
         escrowCount: 3,
         completedCount: 2,

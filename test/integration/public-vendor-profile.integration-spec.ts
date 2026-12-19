@@ -9,8 +9,7 @@ import { ensureVendors } from '../prisma-helpers';
 describe('GET /vendors/:address public profile integration (#1324, #1350)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
-  const vendor =
-    'GB3LCRCZEETCBYV4PEIPV2PD2R3AJMC6S2OOBMV5MA6WCOKEMN3XA3K3';
+  const vendor = 'GB3LCRCZEETCBYV4PEIPV2PD2R3AJMC6S2OOBMV5MA6WCOKEMN3XA3K3';
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({

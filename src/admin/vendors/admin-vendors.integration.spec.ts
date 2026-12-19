@@ -6,6 +6,7 @@ import { AnalyticsService } from '../../vendor/analytics/analytics.service';
 import { AnalyticsRepository } from '../../vendor/analytics/analytics.repository';
 import { VendorAccountDetailsRepository } from '../../vendor/vendor-account-details.repository';
 import { AdminVendorsController } from './admin-vendors.controller';
+import { AuditLogService } from '../../audit-log/audit-log.service';
 
 describe('AdminVendors Integration Test (#1152)', () => {
   let module: TestingModule;
@@ -25,6 +26,8 @@ describe('AdminVendors Integration Test (#1152)', () => {
         AnalyticsRepository,
         VendorAccountDetailsRepository,
         AdminVendorsController,
+        // The controller records verification decisions in the audit log (#1505).
+        { provide: AuditLogService, useValue: { append: jest.fn() } },
         {
           provide: ConfigService,
           useValue: {

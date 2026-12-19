@@ -86,8 +86,8 @@ describe('Escrow tags, filters and QR codes (issues #1411, #1410, #1409, #1406)'
     } as unknown as CacheService;
 
     const mockTracingService = {
-      withSpan: jest.fn((name: string, attrs: unknown, fn: () => Promise<unknown>) =>
-        fn(),
+      withSpan: jest.fn(
+        (name: string, attrs: unknown, fn: () => Promise<unknown>) => fn(),
       ),
     } as unknown as TracingService;
 
@@ -134,18 +134,18 @@ describe('Escrow tags, filters and QR codes (issues #1411, #1410, #1409, #1406)'
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    createGlobalPipes(app);
+    app.useGlobalPipes(...createGlobalPipes());
     await app.init();
 
     escrowService = moduleFixture.get(EscrowService);
 
-    await ensureVendors([VENDOR, OTHER_VENDOR]);
+    await ensureVendors(prisma, VENDOR, OTHER_VENDOR);
 
     const created = await escrowService.createEscrow(
       {
         itemName: 'Test Item',
         itemRef: 'TEST-001',
-        amount: '100.5',
+        amount: 100.5,
         currency: 'USDC',
         buyerAddress: BUYER,
       },
@@ -262,7 +262,7 @@ describe('Escrow tags, filters and QR codes (issues #1411, #1410, #1409, #1406)'
 
   describe('GET /vendor/escrows with filters (issues #1410, #1409)', () => {
     beforeAll(async () => {
-      await ensureVendors([VENDOR]);
+      await ensureVendors(prisma, VENDOR);
 
       await prisma.escrow.createMany({
         data: [
@@ -321,7 +321,9 @@ describe('Escrow tags, filters and QR codes (issues #1411, #1410, #1409, #1406)'
         .set('Authorization', bearer(VENDOR))
         .expect(200);
 
-      expect(response.body.data.every((e: any) => parseFloat(e.amount) >= 500)).toBe(true);
+      expect(
+        response.body.data.every((e: any) => parseFloat(e.amount) >= 500),
+      ).toBe(true);
     });
 
     it('filters by maxAmount', async () => {
@@ -330,7 +332,9 @@ describe('Escrow tags, filters and QR codes (issues #1411, #1410, #1409, #1406)'
         .set('Authorization', bearer(VENDOR))
         .expect(200);
 
-      expect(response.body.data.every((e: any) => parseFloat(e.amount) <= 500)).toBe(true);
+      expect(
+        response.body.data.every((e: any) => parseFloat(e.amount) <= 500),
+      ).toBe(true);
     });
 
     it('filters by minAmount and maxAmount', async () => {
@@ -353,7 +357,9 @@ describe('Escrow tags, filters and QR codes (issues #1411, #1410, #1409, #1406)'
         .set('Authorization', bearer(VENDOR))
         .expect(200);
 
-      expect(response.body.data.some((e: any) => e.tags?.includes('wholesale'))).toBe(true);
+      expect(
+        response.body.data.some((e: any) => e.tags?.includes('wholesale')),
+      ).toBe(true);
     });
 
     it('filters by multiple states', async () => {
@@ -409,7 +415,9 @@ describe('Escrow tags, filters and QR codes (issues #1411, #1410, #1409, #1406)'
         .set('Authorization', bearer(BUYER))
         .expect(200);
 
-      expect(response.body.data.every((e: any) => !e.tags || e.tags.length === 0)).toBe(true);
+      expect(
+        response.body.data.every((e: any) => !e.tags || e.tags.length === 0),
+      ).toBe(true);
     });
   });
 

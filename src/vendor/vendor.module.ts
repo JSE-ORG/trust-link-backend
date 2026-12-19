@@ -15,7 +15,12 @@ import { EscrowModule } from '../escrow/escrow.module';
 import { CacheModule } from '../cache/cache.module';
 
 @Module({
-  imports: [PrismaModule, AnalyticsModule, CacheModule, forwardRef(() => EscrowModule)],
+  imports: [
+    PrismaModule,
+    AnalyticsModule,
+    CacheModule,
+    forwardRef(() => EscrowModule),
+  ],
   controllers: [
     VendorProfileController,
     VendorNotificationsController,

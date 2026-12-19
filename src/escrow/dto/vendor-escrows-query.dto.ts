@@ -12,17 +12,17 @@ import {
   MaxLength,
   Min,
   Validate,
-  ValidateIf,
+  ValidationArguments,
   ValidatorConstraint,
   ValidatorConstraintInterface,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { EscrowStateEnum } from '../../common/enums/escrow-state.enum';
-import { supportedCurrencies } from '../../config/supported-currencies';
 
 @ValidatorConstraint({ name: 'isValidAmountRange', async: false })
 export class IsValidAmountRange implements ValidatorConstraintInterface {
-  validate(obj: VendorEscrowsQueryDto): boolean {
+  validate(_value: unknown, args: ValidationArguments): boolean {
+    const obj = args.object as VendorEscrowsQueryDto;
     if (!obj.minAmount || !obj.maxAmount) return true;
     const min = parseFloat(obj.minAmount);
     const max = parseFloat(obj.maxAmount);
@@ -49,7 +49,6 @@ function splitCommaList({ value }: { value: unknown }): unknown {
  * search text, currency, amount range, and tags; supports sorting by date
  * or amount, and page-based pagination.
  */
-@Validate(IsValidAmountRange)
 export class VendorEscrowsQueryDto {
   @ApiPropertyOptional({
     description:
@@ -128,8 +127,15 @@ export class VendorEscrowsQueryDto {
     example: '100.00',
   })
   @IsOptional()
-  @Transform(({ value }) => (value !== undefined && value !== '' ? value : undefined))
-  @IsDecimal({ decimal_digits: '1,8' }, { message: 'minAmount must be a valid decimal with up to 8 decimal places' })
+  @Transform(({ value }: { value: unknown }) =>
+    value !== undefined && value !== '' ? value : undefined,
+  )
+  @IsDecimal(
+    { decimal_digits: '1,8' },
+    {
+      message: 'minAmount must be a valid decimal with up to 8 decimal places',
+    },
+  )
   minAmount?: string;
 
   @ApiPropertyOptional({
@@ -137,12 +143,23 @@ export class VendorEscrowsQueryDto {
     example: '1000.00',
   })
   @IsOptional()
-  @Transform(({ value }) => (value !== undefined && value !== '' ? value : undefined))
-  @IsDecimal({ decimal_digits: '1,8' }, { message: 'maxAmount must be a valid decimal with up to 8 decimal places' })
+  @Transform(({ value }: { value: unknown }) =>
+    value !== undefined && value !== '' ? value : undefined,
+  )
+  @IsDecimal(
+    { decimal_digits: '1,8' },
+    {
+      message: 'maxAmount must be a valid decimal with up to 8 decimal places',
+    },
+  )
+  // class-validator constraints are property decorators; on the class they
+  // never ran. Checked here, where both bounds are known.
+  @Validate(IsValidAmountRange)
   maxAmount?: string;
 
   @ApiPropertyOptional({
-    description: 'Filter by one or more tags (comma-separated, e.g. "wholesale,priority").',
+    description:
+      'Filter by one or more tags (comma-separated, e.g. "wholesale,priority").',
     example: 'wholesale,priority',
   })
   @IsOptional()
