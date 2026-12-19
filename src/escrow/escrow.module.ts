@@ -5,6 +5,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { DisputeModule } from '../dispute/dispute.module';
 import { StellarModule } from '../stellar/stellar.module';
 import { S3PresignService } from '../common/services/s3-presign.service';
+import { WebhooksService } from '../vendor-webhooks/webhooks.service';
 import { EscrowController } from './escrow.controller';
 import { VendorEscrowController } from './vendor-escrow.controller';
 import { BuyerEscrowController } from './buyer-escrow.controller';
@@ -31,6 +32,7 @@ import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
     VendorProfileRepository,
     BuyerDisputeService,
     S3PresignService,
+    WebhooksService,
     JwtGuard,
   ],
   exports: [EscrowService, EscrowRepository],
