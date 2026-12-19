@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PublicVendorController } from './public-vendor.controller';
 import { VendorProfileRepository } from './vendor-profile.repository';
 import { EscrowRepository } from '../escrow/escrow.repository';
+import { VendorAccountDetailsRepository } from './vendor-account-details.repository';
 import type { VendorProfileRecord } from '../prisma/prisma.service';
 
 describe('PublicVendorController (#1153)', () => {
@@ -10,6 +11,9 @@ describe('PublicVendorController (#1153)', () => {
     Pick<VendorProfileRepository, 'findByAddress'>
   >;
   let escrowRepo: jest.Mocked<Pick<EscrowRepository, 'getVendorPublicStats'>>;
+  let accountDetailsRepo: jest.Mocked<
+    Pick<VendorAccountDetailsRepository, 'findByVendorAddress'>
+  >;
 
   const validAddress =
     'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
@@ -24,8 +28,12 @@ describe('PublicVendorController (#1153)', () => {
     escrowRepo = {
       getVendorPublicStats: jest.fn(),
     };
+    accountDetailsRepo = {
+      findByVendorAddress: jest.fn().mockResolvedValue(null),
+    };
     controller = new PublicVendorController(
       vendorProfileRepo as unknown as VendorProfileRepository,
+      accountDetailsRepo as unknown as VendorAccountDetailsRepository,
       escrowRepo as unknown as EscrowRepository,
     );
   });
@@ -75,6 +83,7 @@ describe('PublicVendorController (#1153)', () => {
       memberSince: createdAt,
       completedEscrows: 15,
       disputeRate: 2.5,
+      verified: false,
     });
 
     // Explicitly verify sensitive fields are absent
@@ -89,6 +98,7 @@ describe('PublicVendorController (#1153)', () => {
       'description',
       'disputeRate',
       'memberSince',
+      'verified',
     ]);
   });
 });
