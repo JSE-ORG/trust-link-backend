@@ -104,6 +104,7 @@ export interface VendorTrackingSettingsRecord {
   notifyOnDelivery: boolean;
   notifyOnDelay: boolean;
   notifyOnException: boolean;
+  notifyOnCancellation: boolean;
   delayThresholdHours: number;
   deliveryConfirmation: boolean;
   requireSignature: boolean;
