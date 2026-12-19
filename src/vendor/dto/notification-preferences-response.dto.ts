@@ -43,6 +43,12 @@ export class NotificationPreferencesResponseDto {
   notifyOnRefund!: boolean;
 
   @ApiProperty({
+    description: 'Whether to receive a weekly summary email.',
+    example: false,
+  })
+  weeklySummary!: boolean;
+
+  @ApiProperty({
     description: 'Preferred notification channels.',
     example: ['EMAIL', 'SMS'],
     type: [String],

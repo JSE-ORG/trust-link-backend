@@ -143,22 +143,27 @@ model Notification {
   providerMessageId String?
   attemptCount      Int                @default(0)
   lastResponseCode  Int?
+  deliveredAt       DateTime?
+  bouncedAt         DateTime?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
   escrow            Escrow             @relation(fields: [escrowId], references: [id], onDelete: Cascade)
 
   @@index([escrowId])
   @@index([status, createdAt])
+  @@index([providerMessageId])
 }
 
 model VendorProfile {
-  address      String   @id
-  businessName String
-  email        String?
-  phone        String?
-  description  String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  address          String   @id
+  businessName     String
+  email            String?
+  phone            String?
+  description      String?
+  emailBouncing    Boolean  @default(false)
+  emailBouncedAt   DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   accountDetails   VendorAccountDetails?
   trackingSettings VendorTrackingSettings?
@@ -221,6 +226,7 @@ model VendorTrackingSettings {
   notifyOnCancellation         Boolean  @default(true)
   notifyOnRelease              Boolean  @default(true)
   notifyOnRefund               Boolean  @default(true)
+  weeklySummary                Boolean  @default(false)
   delayThresholdHours          Int      @default(24)
   deliveryConfirmation         Boolean  @default(true)
   requireSignature             Boolean  @default(false)
@@ -369,4 +375,14 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([occurredAt])
   @@index([action])
+}
+
+model ScheduledJobRun {
+  id        String   @id @default(cuid())
+  jobName   String
+  periodKey String
+  createdAt DateTime @default(now())
+
+  @@unique([jobName, periodKey])
+  @@index([createdAt])
 }

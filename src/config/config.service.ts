@@ -34,6 +34,8 @@ export interface Config {
   /** Secret used to sign simulated S3 pre-signed evidence URLs (required). */
   PRESIGN_SECRET: string;
   ADMIN_ADDRESS: string;
+  ADMIN_NOTIFICATION_EMAIL?: string;
+  ADMIN_DAILY_SUMMARY_HOUR?: number;
   AUTO_RELEASE_SOURCE_ADDRESS?: string;
   NODE_ENV: 'development' | 'production' | 'test';
   SENDGRID_API_KEY?: string;
@@ -52,6 +54,11 @@ export interface Config {
   SENDGRID_TEMPLATE_CANCELLED?: string;
   SENDGRID_TEMPLATE_DELAYED?: string;
   SENDGRID_TEMPLATE_EXCEPTION?: string;
+  SENDGRID_TEMPLATE_RELEASE_REMINDER?: string;
+  SENDGRID_TEMPLATE_SHIP_REMINDER?: string;
+  SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY?: string;
+  SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY?: string;
+  SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
@@ -124,6 +131,14 @@ export class ConfigService {
       SEP10_JWT_SECRET: this.get('SEP10_JWT_SECRET'),
       PRESIGN_SECRET: this.get('PRESIGN_SECRET'),
       ADMIN_ADDRESS: this.get('ADMIN_ADDRESS'),
+      ADMIN_NOTIFICATION_EMAIL: this.nestConfigService.get(
+        'ADMIN_NOTIFICATION_EMAIL',
+        { infer: true },
+      ),
+      ADMIN_DAILY_SUMMARY_HOUR: this.nestConfigService.get(
+        'ADMIN_DAILY_SUMMARY_HOUR',
+        { infer: true },
+      ),
       AUTO_RELEASE_SOURCE_ADDRESS: this.nestConfigService.get(
         'AUTO_RELEASE_SOURCE_ADDRESS',
         { infer: true },
@@ -171,6 +186,26 @@ export class ConfigService {
       ),
       SENDGRID_TEMPLATE_EXCEPTION: this.nestConfigService.get(
         'SENDGRID_TEMPLATE_EXCEPTION',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_RELEASE_REMINDER: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_RELEASE_REMINDER',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_SHIP_REMINDER: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_SHIP_REMINDER',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY',
+        { infer: true },
+      ),
+      SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY: this.nestConfigService.get(
+        'SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY',
         { infer: true },
       ),
       TWILIO_ACCOUNT_SID: this.nestConfigService.get('TWILIO_ACCOUNT_SID', {
