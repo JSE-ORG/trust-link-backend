@@ -75,6 +75,20 @@ export class VendorWebhookRepository {
     return buildPaginatedEnvelope(data, total, page, limit);
   }
 
+  /**
+   * A delivery owned by `vendorAddress`, or null. Scoping by vendor in the
+   * query makes another vendor's delivery indistinguishable from an unknown
+   * id (#1376).
+   */
+  findForVendor(
+    id: string,
+    vendorAddress: string,
+  ): Promise<VendorWebhookDeliveryRow | null> {
+    return this.prisma.vendorWebhookDelivery.findFirst({
+      where: { id, vendorAddress },
+    });
+  }
+
   prune(before: Date): Promise<Prisma.BatchPayload> {
     return this.prisma.vendorWebhookDelivery.deleteMany({
       where: { createdAt: { lt: before } },

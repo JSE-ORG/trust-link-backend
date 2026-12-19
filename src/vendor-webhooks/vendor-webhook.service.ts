@@ -4,6 +4,7 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
@@ -115,6 +116,53 @@ export class VendorWebhookService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * #1376 — Sends a stored delivery again, for a vendor who fixed their
+   * endpoint and does not want to wait for the next event or retry.
+   *
+   * The stored payload is sent with a fresh `createdAt`, so the body and its
+   * HMAC signature are new. The attempt is recorded on the same delivery
+   * (attempt count, status, response code, error). A failure follows the
+   * normal retry schedule for the new attempt count.
+   *
+   * @throws NotFoundException if the delivery does not exist or belongs to
+   *   another vendor.
+   * @throws BadRequestException if the vendor has no webhook URL configured.
+   */
+  async redeliver(
+    vendorAddress: string,
+    deliveryId: string,
+  ): Promise<VendorWebhookDeliveryRow> {
+    const delivery = await this.repository.findForVendor(
+      deliveryId,
+      vendorAddress,
+    );
+    if (!delivery) {
+      throw new NotFoundException('Webhook delivery not found');
+    }
+    const settings = await this.repository.findSettings(vendorAddress);
+    if (!settings?.webhookUrl) {
+      throw new BadRequestException(
+        'Configure a webhook URL before redelivering a webhook',
+      );
+    }
+    const stored =
+      delivery.payload && typeof delivery.payload === 'object'
+        ? (delivery.payload as WebhookPayload)
+        : {};
+    const payload: WebhookPayload = {
+      ...stored,
+      createdAt: new Date().toISOString(),
+    };
+    return this.attempt(
+      delivery.id,
+      settings.webhookUrl,
+      settings.webhookSecret,
+      payload,
+      delivery.attemptCount,
+    );
+  }
+
   list(
     vendorAddress: string,
     query: {
@@ -157,7 +205,7 @@ export class VendorWebhookService implements OnModuleInit, OnModuleDestroy {
     secret: string | null,
     payload: WebhookPayload,
     previousAttempts: number,
-  ) {
+  ): Promise<VendorWebhookDeliveryRow> {
     const attempts = previousAttempts + 1;
     try {
       const response = await this.request(url, secret, payload);
@@ -190,7 +238,7 @@ export class VendorWebhookService implements OnModuleInit, OnModuleDestroy {
     attempts: number,
     status: number | null,
     error: string,
-  ) {
+  ): Promise<VendorWebhookDeliveryRow> {
     const delay = WEBHOOK_RETRY_DELAYS_MS[attempts - 1];
     return this.repository.update(id, {
       status: delay ? 'PENDING' : 'FAILED',
