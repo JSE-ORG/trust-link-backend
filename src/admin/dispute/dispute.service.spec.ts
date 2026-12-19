@@ -9,6 +9,7 @@ import { ContractService } from '../../stellar/contract.service';
 import { DisputeRepository } from '../../dispute/dispute.repository';
 import { ConfigService } from '../../config/config.service';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { DisputeMessageService } from '../../dispute/dispute-message.service';
 
 const VENDOR = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 const BUYER = 'GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ';
@@ -27,6 +28,7 @@ function makeService() {
     disputeRepository,
     {} as ConfigService,
     {} as NotificationsService,
+    {} as DisputeMessageService,
   );
   return { service, disputeRepository };
 }
