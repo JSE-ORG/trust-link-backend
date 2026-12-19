@@ -558,6 +558,10 @@ export class EscrowService {
               to: query.to,
               buyerAddress: query.buyerAddress,
               q: query.q,
+              currency: query.currency,
+              minAmount: query.minAmount,
+              maxAmount: query.maxAmount,
+              tags: query.tags,
             },
           ),
         ),
@@ -586,6 +590,10 @@ export class EscrowService {
               q: query.q,
               buyerAddress,
               vendorAddress: query.vendorAddress,
+              currency: query.currency,
+              minAmount: query.minAmount,
+              maxAmount: query.maxAmount,
+              tags: query.tags,
             },
             sort,
             order,
@@ -623,6 +631,10 @@ export class EscrowService {
         to: query.to,
         buyerAddress: query.buyerAddress,
         q: query.q,
+        currency: query.currency,
+        minAmount: query.minAmount,
+        maxAmount: query.maxAmount,
+        tags: query.tags,
         vendorAddress,
       },
       query.sort ?? 'date',
@@ -649,6 +661,10 @@ export class EscrowService {
         from: query.from,
         to: query.to,
         q: query.q,
+        currency: query.currency,
+        minAmount: query.minAmount,
+        maxAmount: query.maxAmount,
+        tags: query.tags,
         vendorAddress: query.vendorAddress,
         buyerAddress,
       },
@@ -1176,6 +1192,95 @@ export class EscrowService {
     );
 
     return { message: 'Buyer contact information saved.' };
+  }
+
+  /**
+   * Updates the tags on an escrow (vendor only). Tags are at most 10 and
+   * each is 1-30 lowercase letters, digits or hyphens.
+   */
+  async updateTags(
+    escrowId: string,
+    vendorAddress: string,
+    tags: string[],
+  ): Promise<EscrowRecord> {
+    return this.traced(
+      'update_tags',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.vendor.address': vendorAddress,
+        'trustlink.escrow.tags_count': tags.length,
+      },
+      () => this.updateTagsInternal(escrowId, vendorAddress, tags),
+    );
+  }
+
+  private async updateTagsInternal(
+    escrowId: string,
+    vendorAddress: string,
+    tags: string[],
+  ): Promise<EscrowRecord> {
+    if (tags.length > 10) {
+      throw new BadRequestException('At most 10 tags allowed');
+    }
+
+    const escrow = await this.findById(escrowId);
+
+    if (escrow.vendorAddress !== vendorAddress) {
+      throw new ForbiddenException(
+        'Only the vendor can update tags for this escrow.',
+      );
+    }
+
+    if (TERMINAL_STATES.has(escrow.state)) {
+      throw new ConflictException(
+        `Cannot update tags for an escrow in ${escrow.state} state.`,
+      );
+    }
+
+    return this.escrowRepository.updateTags(escrowId, tags);
+  }
+
+  /**
+   * Returns a PNG (or SVG with format=svg) QR code encoding the payment URL.
+   * Only available while the escrow is in CREATED state.
+   * Cache-Control: private, max-age=300.
+   */
+  async getPaymentQr(
+    escrowId: string,
+    format: 'png' | 'svg' = 'png',
+  ): Promise<Buffer> {
+    return this.traced(
+      'get_payment_qr',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.payment_qr.format': format,
+      },
+      () => this.getPaymentQrInternal(escrowId, format),
+    );
+  }
+
+  private async getPaymentQrInternal(
+    escrowId: string,
+    format: 'png' | 'svg',
+  ): Promise<Buffer> {
+    const escrow = await this.findById(escrowId);
+
+    if (escrow.state !== 'CREATED') {
+      throw new ConflictException(
+        `QR code is only available for escrows in CREATED state, not ${escrow.state}.`,
+      );
+    }
+
+    const paymentUrl = this.buildPaymentUrl(escrowId);
+    const QRCode = await import('qrcode');
+
+    if (format === 'svg') {
+      const svg = await QRCode.toString(paymentUrl, { type: 'svg', width: 200 });
+      return Buffer.from(svg, 'utf-8');
+    }
+
+    const png = await QRCode.toBuffer(paymentUrl, { type: 'image/png', width: 200 });
+    return png;
   }
 
   /**

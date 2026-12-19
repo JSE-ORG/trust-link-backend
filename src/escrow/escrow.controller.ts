@@ -7,6 +7,8 @@ import {
   Param,
   Patch,
   Post,
+  Put,
+  Response,
   UseGuards,
   ParseUUIDPipe,
   HttpCode,
@@ -31,6 +33,7 @@ import { CreateEscrowDto } from './dto/create-escrow.dto';
 import { UpdateShipmentDto } from './dto/update-shipment.dto';
 import { OpenDisputeDto } from './dto/open-dispute.dto';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
+import { UpdateTagsDto } from './dto/update-tags.dto';
 import { EscrowService } from './escrow.service';
 import { BuyerDisputeService } from './buyer-dispute.service';
 import {
@@ -707,5 +710,141 @@ export class EscrowController {
     @CurrentUser() user: AuthUser,
   ): ReturnType<BuyerDisputeService['getDispute']> {
     return this.buyerDisputeService.getDispute(id, user.address);
+  }
+
+  /**
+   * Updates tags on an escrow (vendor only). Tags are vendor-only metadata
+   * for grouping and filtering orders; at most 10 tags, each 1-30 lowercase
+   * letters, digits or hyphens. Only available while the escrow is in CREATED
+   * state; tags are never shown to the buyer.
+   *
+   * @param id - Escrow ID
+   * @param dto - Tags to set (replaces existing tags)
+   * @param user - Authenticated vendor
+   * @returns Updated escrow record with tags
+   * @throws BadRequestException if tags are invalid
+   * @throws ForbiddenException if caller is not the vendor
+   * @throws ConflictException if escrow is not in CREATED state
+   * @throws UnauthorizedException if Bearer token is missing or invalid
+   * @authentication Requires valid SEP-10 JWT (vendor)
+   * @rateLimit 20 requests per 60 seconds
+   */
+  @ApiOperation({ summary: 'Update tags on an escrow' })
+  @ApiOkResponse({
+    description: 'Escrow tags updated.',
+    type: EscrowResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — caller is not the vendor.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — escrow is not in CREATED state.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Put(':id/tags')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  async updateTags(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTagsDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<EscrowResponseDto> {
+    const updated = await this.escrowService.updateTags(id, user.address, dto.tags);
+    return new EscrowResponseDto(updated);
+  }
+
+  /**
+   * Returns a PNG (or SVG with format=svg) QR code encoding the payment URL.
+   * Only available while the escrow is in CREATED state. Useful for vendors
+   * selling in person or over chat apps. Cached for 5 minutes.
+   *
+   * @param id - Escrow ID
+   * @param format - QR code format: 'png' (default) or 'svg'
+   * @param response - Response object for setting headers
+   * @returns PNG or SVG QR code buffer
+   * @throws ConflictException if escrow is not in CREATED state
+   * @throws NotFoundException if escrow not found
+   * @authentication Requires valid SEP-10 JWT (vendor)
+   * @rateLimit 30 requests per 60 seconds
+   */
+  @ApiOperation({ summary: 'Get payment QR code for an escrow' })
+  @ApiResponse({
+    status: 200,
+    description: 'QR code image (PNG or SVG).',
+    content: {
+      'image/png': {
+        schema: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+      'image/svg+xml': {
+        schema: {
+          type: 'string',
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — escrow is not in CREATED state.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Get(':id/payment-qr')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
+  async getPaymentQr(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('format') format?: 'png' | 'svg',
+    @Response() res?: any,
+  ): Promise<void> {
+    const qrBuffer = await this.escrowService.getPaymentQr(
+      id,
+      format ?? 'png',
+    );
+    const contentType = format === 'svg' ? 'image/svg+xml' : 'image/png';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(qrBuffer);
   }
 }

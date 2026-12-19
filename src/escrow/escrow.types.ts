@@ -59,6 +59,14 @@ export interface EscrowListFilter {
   to?: string;
   /** Case-insensitive match on `itemName` or `itemRef`. */
   q?: string;
+  /** Filter by currency code. */
+  currency?: string;
+  /** Filter by minimum amount (inclusive), as a decimal string. */
+  minAmount?: string;
+  /** Filter by maximum amount (inclusive), as a decimal string. */
+  maxAmount?: string;
+  /** Filter by one or more tags (matches any). */
+  tags?: string[];
 }
 
 /** Result of {@link EscrowRepository.findByIdWithDispute}. */

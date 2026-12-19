@@ -96,6 +96,18 @@ function buildEscrowWhere(filter: EscrowListFilter): Prisma.EscrowWhereInput {
       { itemRef: { contains: filter.q, mode: 'insensitive' } },
     ];
   }
+  if (filter.currency) {
+    where.currency = filter.currency;
+  }
+  if (filter.minAmount || filter.maxAmount) {
+    where.amount = {
+      ...(filter.minAmount ? { gte: filter.minAmount } : {}),
+      ...(filter.maxAmount ? { lte: filter.maxAmount } : {}),
+    };
+  }
+  if (filter.tags && filter.tags.length > 0) {
+    where.tags = { hasSome: filter.tags };
+  }
   return where;
 }
 
@@ -268,6 +280,16 @@ export class EscrowRepository {
     const result = await this.prisma.escrow.update({
       where: { id },
       data: { trackingId },
+    });
+    await this.invalidate(id);
+    return toEscrowRecord(result);
+  }
+
+  /** Updates tags on the escrow and invalidates its cache entry. */
+  async updateTags(id: string, tags: string[]): Promise<EscrowRecord> {
+    const result = await this.prisma.escrow.update({
+      where: { id },
+      data: { tags },
     });
     await this.invalidate(id);
     return toEscrowRecord(result);

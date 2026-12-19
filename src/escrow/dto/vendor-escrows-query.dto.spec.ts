@@ -95,3 +95,122 @@ describe('VendorEscrowsQueryDto state validation', () => {
     expect(errs).toHaveLength(0);
   });
 });
+
+describe('VendorEscrowsQueryDto state - multiple values', () => {
+  it('accepts comma-separated state values', async () => {
+    const dto = toDto({ state: 'FUNDED,SHIPPED' });
+    expect(dto.state).toEqual(['FUNDED', 'SHIPPED']);
+  });
+
+  it('trims whitespace around comma-separated values', async () => {
+    const dto = toDto({ state: 'FUNDED , SHIPPED' });
+    expect(dto.state).toEqual(['FUNDED', 'SHIPPED']);
+  });
+
+  it('rejects invalid state in comma-separated list', async () => {
+    const errs = await validate(toDto({ state: 'FUNDED,INVALID,SHIPPED' }));
+    expect(errs.length).toBeGreaterThan(0);
+  });
+});
+
+describe('VendorEscrowsQueryDto currency filter', () => {
+  it('accepts a valid currency code', async () => {
+    expect(await errors({ currency: 'USDC' })).toHaveLength(0);
+  });
+
+  it('is optional', async () => {
+    expect(await errors({})).toHaveLength(0);
+  });
+
+  it('accepts empty currency (omitted)', async () => {
+    expect(await errors({ currency: '' })).toHaveLength(0);
+  });
+
+  it('rejects currency longer than 12 chars', async () => {
+    const errs = await errors({ currency: 'TOOLONGCURRENCY' });
+    expect(errs.length).toBeGreaterThan(0);
+  });
+});
+
+describe('VendorEscrowsQueryDto amount filters', () => {
+  it('accepts valid minAmount and maxAmount', async () => {
+    expect(await errors({ minAmount: '100.5', maxAmount: '1000.75' })).toHaveLength(0);
+  });
+
+  it('accepts minAmount without maxAmount', async () => {
+    expect(await errors({ minAmount: '100.5' })).toHaveLength(0);
+  });
+
+  it('accepts maxAmount without minAmount', async () => {
+    expect(await errors({ maxAmount: '1000.75' })).toHaveLength(0);
+  });
+
+  it('rejects minAmount > maxAmount', async () => {
+    const errs = await errors({ minAmount: '1000', maxAmount: '100' });
+    expect(errs.length).toBeGreaterThan(0);
+    expect(errs.some((e) => /minAmount cannot be greater than maxAmount/i.test(e))).toBe(true);
+  });
+
+  it('allows minAmount = maxAmount', async () => {
+    expect(await errors({ minAmount: '100', maxAmount: '100' })).toHaveLength(0);
+  });
+
+  it('rejects invalid decimal format for minAmount', async () => {
+    const errs = await errors({ minAmount: 'invalid' });
+    expect(errs.length).toBeGreaterThan(0);
+  });
+
+  it('rejects invalid decimal format for maxAmount', async () => {
+    const errs = await errors({ maxAmount: 'invalid' });
+    expect(errs.length).toBeGreaterThan(0);
+  });
+
+  it('accepts amounts with up to 8 decimal places', async () => {
+    expect(await errors({ minAmount: '100.12345678' })).toHaveLength(0);
+  });
+});
+
+describe('VendorEscrowsQueryDto tags filter', () => {
+  it('accepts comma-separated tags', async () => {
+    const dto = toDto({ tags: 'wholesale,priority' });
+    expect(dto.tags).toEqual(['wholesale', 'priority']);
+  });
+
+  it('trims whitespace around tags', async () => {
+    const dto = toDto({ tags: ' wholesale , priority ' });
+    expect(dto.tags).toEqual(['wholesale', 'priority']);
+  });
+
+  it('filters empty tags', async () => {
+    const dto = toDto({ tags: 'wholesale,,priority' });
+    expect(dto.tags).toEqual(['wholesale', 'priority']);
+  });
+
+  it('rejects tag with uppercase letters', async () => {
+    const errs = await errors({ tags: 'WHOLESALE' });
+    expect(errs.length).toBeGreaterThan(0);
+    expect(errs.some((e) => /lowercase/i.test(e))).toBe(true);
+  });
+
+  it('rejects tag with special characters', async () => {
+    const errs = await errors({ tags: 'whole@sale' });
+    expect(errs.length).toBeGreaterThan(0);
+  });
+
+  it('accepts tags with hyphens', async () => {
+    expect(await errors({ tags: 'high-priority' })).toHaveLength(0);
+  });
+
+  it('accepts tags with digits', async () => {
+    expect(await errors({ tags: 'tier1,v2' })).toHaveLength(0);
+  });
+
+  it('rejects tag longer than 30 chars', async () => {
+    const errs = await errors({ tags: 'this-is-a-very-long-tag-name-that-exceeds-thirty' });
+    expect(errs.length).toBeGreaterThan(0);
+  });
+
+  it('is optional', async () => {
+    expect(await errors({})).toHaveLength(0);
+  });
+});
