@@ -1,0 +1,37 @@
+groups:
+  - name: trust-link-backend
+    rules:
+      - alert: WorkerLagHigh
+        expr: max by (queue) (worker_queue_oldest_job_age_seconds) > 300
+        for: 10m
+        labels:
+          severity: page
+          service: trust-link-backend
+        annotations:
+          summary: "Worker queue lag over 5 minutes"
+          description: "Queue {{ $labels.queue }} oldest job age is {{ $value | humanizeDuration }}."
+
+      - alert: DisputeSpike
+        expr: |
+          sum(rate(escrow_disputed_total[1h]))
+          >
+          3 * sum(rate(escrow_disputed_total[24h] offset 24h))
+        for: 15m
+        labels:
+          severity: ticket
+          service: trust-link-backend
+        annotations:
+          summary: "Dispute rate is 3x the prior-day baseline"
+
+      - alert: Error5xxRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          /
+          sum(rate(http_requests_total[5m]))
+          > 0.02
+        for: 5m
+        labels:
+          severity: page
+          service: trust-link-backend
+        annotations:
+          summary: "5xx error rate above 2% for 5 minutes"

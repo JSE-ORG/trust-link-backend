@@ -1,0 +1,59 @@
+{
+  "title": "trust-link-backend",
+  "uid": "trust-link-backend",
+  "schemaVersion": 39,
+  "editable": true,
+  "tags": ["trust-link", "escrow"],
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Escrow funded rate",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum(rate(escrow_funded_total[5m])) by (currency)" }
+      ],
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 }
+    },
+    {
+      "id": 2,
+      "title": "Escrow released rate",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "sum(rate(escrow_released_total[5m])) by (currency)" }
+      ],
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 }
+    },
+    {
+      "id": 3,
+      "title": "p95 time-to-release",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(escrow_time_to_release_seconds_bucket[1h])) by (le, currency))"
+        }
+      ],
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 }
+    },
+    {
+      "id": 4,
+      "title": "Worker queue lag",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "max by (queue) (worker_queue_oldest_job_age_seconds)" }
+      ],
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 }
+    },
+    {
+      "id": 5,
+      "title": "5xx rate by route",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "sum by (route) (rate(http_requests_total{status=~\"5..\"}[5m]))"
+        }
+      ],
+      "gridPos": { "x": 0, "y": 16, "w": 24, "h": 8 }
+    }
+  ]
+}
