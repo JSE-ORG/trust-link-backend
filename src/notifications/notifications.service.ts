@@ -413,6 +413,9 @@ export class NotificationsService implements OnModuleInit {
     if (type === 'EXCEPTION' && prefs?.notifyOnException === false) {
       return;
     }
+    if (type === 'CANCELLED' && prefs?.notifyOnCancellation === false) {
+      return;
+    }
 
     const channels = prefs?.notificationChannels ?? [
       ...DEFAULT_NOTIFICATION_CHANNELS,
