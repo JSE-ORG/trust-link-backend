@@ -133,6 +133,24 @@ export class DisputeService {
     return buildPaginatedEnvelope(data, total, page, limit);
   }
 
+  /** Returns the complete dispute context for the admin detail view. */
+  async getDisputeDetail(disputeId: string): Promise<{
+    escrow: EscrowRecord;
+    dispute: DisputeRecord;
+  }> {
+    const dispute = await this.disputeRepository.findById(disputeId);
+    if (!dispute) {
+      throw new NotFoundException('Dispute not found');
+    }
+    const detail = await this.escrowRepository.findByIdWithDispute(
+      dispute.escrowId,
+    );
+    if (!detail) {
+      throw new NotFoundException('Escrow for dispute not found');
+    }
+    return { ...detail, dispute };
+  }
+
   /** Resolves a dispute by submitting the contract action and finalizing escrow state. */
   async resolve(
     escrowId: string,
