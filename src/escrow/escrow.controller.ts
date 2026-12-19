@@ -48,8 +48,11 @@ import { TrackingResponseDto } from './dto/tracking-response.dto';
 import { BuyerContactUpdateResponseDto } from './dto/buyer-contact-update-response.dto';
 import { EscrowEventEntryDto } from './dto/escrow-event-entry.dto';
 import { DisputeResponseDto } from './dto/dispute-response.dto';
+import { RespondDisputeDto } from './dto/respond-dispute.dto';
 import { ErrorResponseDto } from '../common/dto/error-response.dto';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { PostDisputeMessageDto } from '../dispute/dto/post-dispute-message.dto';
+import { DisputeMessageResponseDto } from '../dispute/dto/dispute-message-response.dto';
 
 @ApiTags('Escrow')
 @Controller('escrow')
@@ -846,5 +849,183 @@ export class EscrowController {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.send(qrBuffer);
+  }
+
+  /**
+   * Records the other party's response to a dispute (#1394).
+   *
+   * @param id - UUID of the escrow
+   * @param dto - Response description and optional evidence URLs
+   * @param user - Authenticated buyer or vendor who did not open the dispute
+   * @returns Updated dispute, including the response
+   * @throws ForbiddenException if the caller is not a party, or opened the dispute
+   * @throws NotFoundException if the escrow or dispute does not exist
+   * @throws ConflictException if a response exists or the dispute is closed
+   * @authentication Requires valid SEP-10 JWT (buyer or vendor)
+   * @rateLimit 5 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: "Respond to a dispute as the party that didn't open it",
+  })
+  @ApiCreatedResponse({
+    description: 'Response recorded; the admin is notified.',
+    type: DisputeResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Forbidden — caller is not the buyer or vendor, or opened the dispute.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow or dispute not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Conflict — a response was already recorded or the dispute is no longer open.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/dispute/response')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 5, ttl: THROTTLE_WINDOW_MS } })
+  respondToDispute(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RespondDisputeDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<BuyerDisputeService['respondToDispute']> {
+    return this.buyerDisputeService.respondToDispute(id, user.address, dto);
+  }
+
+  /**
+   * Lists the dispute's message thread (#1395).
+   *
+   * @param id - UUID of the escrow
+   * @param user - Authenticated buyer or vendor
+   * @returns Messages, oldest first
+   * @throws ForbiddenException if the caller is neither the buyer nor the vendor
+   * @throws NotFoundException if the escrow or dispute does not exist
+   * @authentication Requires valid SEP-10 JWT (buyer or vendor)
+   * @rateLimit 30 requests per 60 seconds
+   */
+  @ApiOperation({ summary: 'List messages in the dispute thread' })
+  @ApiOkResponse({
+    description: 'Messages, oldest first.',
+    type: [DisputeMessageResponseDto],
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — caller is not the buyer or vendor.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow or dispute not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Get(':id/dispute/messages')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
+  getDisputeMessages(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<BuyerDisputeService['getDisputeMessages']> {
+    return this.buyerDisputeService.getDisputeMessages(id, user.address);
+  }
+
+  /**
+   * Posts a message to the dispute thread (#1395).
+   *
+   * @param id - UUID of the escrow
+   * @param dto - Message body (up to 2000 characters, sanitised)
+   * @param user - Authenticated buyer or vendor
+   * @returns The stored message
+   * @throws ForbiddenException if the caller is neither the buyer nor the vendor
+   * @throws NotFoundException if the escrow or dispute does not exist
+   * @throws ConflictException once the dispute is resolved or otherwise closed
+   * @authentication Requires valid SEP-10 JWT (buyer or vendor)
+   * @rateLimit 10 requests per 60 seconds
+   */
+  @ApiOperation({ summary: 'Post a message to the dispute thread' })
+  @ApiCreatedResponse({
+    description:
+      'Message stored. Other participants are emailed, at most once per thread per 10 minutes.',
+    type: DisputeMessageResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — caller is not the buyer or vendor.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow or dispute not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — the dispute is closed to new messages.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/dispute/messages')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
+  postDisputeMessage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PostDisputeMessageDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<BuyerDisputeService['postDisputeMessage']> {
+    return this.buyerDisputeService.postDisputeMessage(
+      id,
+      user.address,
+      dto.body,
+    );
   }
 }

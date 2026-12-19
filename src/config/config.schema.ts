@@ -268,6 +268,8 @@ export const configValidationSchema = Joi.object({
   SENDGRID_TEMPLATE_EXCEPTION: sendGridTemplateId,
   SENDGRID_TEMPLATE_RELEASE_REMINDER: sendGridTemplateId,
   SENDGRID_TEMPLATE_SHIP_REMINDER: sendGridTemplateId,
+  SENDGRID_TEMPLATE_DISPUTE_RESPONSE: sendGridTemplateId,
+  SENDGRID_TEMPLATE_DISPUTE_MESSAGE: sendGridTemplateId,
   TWILIO_ACCOUNT_SID: Joi.string().optional(),
   TWILIO_AUTH_TOKEN: Joi.string().optional(),
   TWILIO_FROM_NUMBER: Joi.string()

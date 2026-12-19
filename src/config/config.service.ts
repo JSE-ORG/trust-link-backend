@@ -52,6 +52,10 @@ export interface Config {
   SENDGRID_TEMPLATE_CANCELLED?: string;
   SENDGRID_TEMPLATE_DELAYED?: string;
   SENDGRID_TEMPLATE_EXCEPTION?: string;
+  /** Admin alert when the other party responds to a dispute (#1394). */
+  SENDGRID_TEMPLATE_DISPUTE_RESPONSE?: string;
+  /** New message in a dispute thread (#1395). */
+  SENDGRID_TEMPLATE_DISPUTE_MESSAGE?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
@@ -171,6 +175,14 @@ export class ConfigService {
       ),
       SENDGRID_TEMPLATE_EXCEPTION: this.nestConfigService.get(
         'SENDGRID_TEMPLATE_EXCEPTION',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_DISPUTE_RESPONSE: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_DISPUTE_RESPONSE',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_DISPUTE_MESSAGE: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_DISPUTE_MESSAGE',
         { infer: true },
       ),
       TWILIO_ACCOUNT_SID: this.nestConfigService.get('TWILIO_ACCOUNT_SID', {

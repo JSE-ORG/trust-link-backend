@@ -31,6 +31,8 @@ const EMAIL_CONFIG: Record<string, string> = {
   SENDGRID_TEMPLATE_CANCELLED: templateId('1'),
   SENDGRID_TEMPLATE_DELAYED: templateId('2'),
   SENDGRID_TEMPLATE_EXCEPTION: templateId('3'),
+  SENDGRID_TEMPLATE_DISPUTE_RESPONSE: templateId('4'),
+  SENDGRID_TEMPLATE_DISPUTE_MESSAGE: templateId('5'),
 };
 const VENDOR_EMAIL = 'vendor@example.test';
 const VENDOR_PHONE = '+15555550100';

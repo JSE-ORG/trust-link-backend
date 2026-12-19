@@ -15,6 +15,7 @@ import { ConfigService } from '../../src/config/config.service';
 import type { EscrowRecord } from '../../src/prisma/prisma.service';
 import type { DisputeRecord } from '../../src/prisma/prisma.service';
 import { DisputeReasonCategory } from '../../src/escrow/dto/open-dispute.dto';
+import { DisputeMessageService } from '../../src/dispute/dispute-message.service';
 
 // ── fixtures ──────────────────────────────────────────────────────────────────
 
@@ -61,6 +62,19 @@ const createdDispute: DisputeRecord = {
   resolvedAt: null,
   createdAt: new Date('2026-01-15T00:00:00.000Z'),
   updatedAt: new Date('2026-01-15T00:00:00.000Z'),
+  openedBy: null,
+  openedByRole: null,
+  reviewedBy: null,
+  reviewStartedAt: null,
+  resolution: null,
+  resolutionNote: null,
+  resolvedBy: null,
+  responseDescription: null,
+  responseEvidenceUrls: [],
+  respondedBy: null,
+  respondedByRole: null,
+  respondedAt: null,
+  messagesNotifiedAt: null,
 };
 
 // ── tests ──────────────────────────────────────────────────────────────────────
@@ -77,6 +91,7 @@ describe('BuyerDisputeService.openDispute (issue #41)', () => {
       providers: [
         BuyerDisputeService,
         { provide: TracingService, useValue: createTracingMock().service },
+        { provide: DisputeMessageService, useValue: {} },
         {
           provide: EscrowRepository,
           useValue: {
@@ -141,6 +156,8 @@ describe('BuyerDisputeService.openDispute (issue #41)', () => {
         reason: openDisputeDto.reason,
         description: openDisputeDto.description,
         evidenceUrls: openDisputeDto.evidenceUrls,
+        openedBy: BUYER,
+        openedByRole: 'BUYER',
       });
       expect(escrowRepository.updateState).toHaveBeenCalledWith(
         'escrow-abc',
