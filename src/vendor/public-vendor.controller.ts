@@ -69,6 +69,14 @@ export class PublicVendorController {
       this.accountDetailsRepository.findByVendorAddress(address),
     ]);
 
+    // Get review statistics - lazy import to avoid circular dependency
+    const { VendorReviewService } = await import('./vendor-review.service');
+    const reviewService = new VendorReviewService(
+      this.vendorProfileRepository.prisma,
+    );
+    const { averageRating, reviewCount } =
+      await reviewService.getVendorAverageRating(address);
+
     const result = {
       businessName: vendor.businessName,
       description: vendor.description,
@@ -76,8 +84,46 @@ export class PublicVendorController {
       completedEscrows: stats.completedEscrows,
       disputeRate: stats.disputeRate,
       verified: accountDetails?.verificationStatus === 'VERIFIED',
+      averageRating,
+      reviewCount,
     };
     await this.cache?.set(cacheKey, result, PUBLIC_VENDOR_CACHE_TTL_SECONDS);
     return result;
+  }
+
+  @ApiOperation({
+    summary: 'Get public reviews for a vendor',
+    description: 'Returns all reviews for a vendor, newest first, without buyer addresses.',
+  })
+  @ApiParam({
+    name: 'address',
+    description: 'Stellar public address of the vendor',
+    example: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Reviews returned successfully.',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid Stellar address.' })
+  @ApiResponse({ status: 404, description: 'Vendor not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Get(':address/reviews')
+  async getVendorReviews(@Param('address') address: string) {
+    if (!address || !isValidStellarPublicKey(address)) {
+      throw new BadRequestException('Invalid Stellar address');
+    }
+
+    // Verify vendor exists
+    const vendor = await this.vendorProfileRepository.findByAddress(address);
+    if (!vendor) {
+      throw new NotFoundException(`Vendor with address ${address} not found`);
+    }
+
+    // Get reviews
+    const { VendorReviewService } = await import('./vendor-review.service');
+    const reviewService = new VendorReviewService(
+      this.vendorProfileRepository.prisma,
+    );
+    return reviewService.getVendorReviews(address);
   }
 }

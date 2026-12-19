@@ -67,7 +67,8 @@ model Escrow {
   notifications          Notification[]
   vendor                 VendorProfile  @relation("VendorEscrows", fields: [vendorAddress], references: [address], onDelete: Restrict)
   events                 EscrowEvent[]
-  webhookDeliveries       VendorWebhookDelivery[]
+  webhookDeliveries      VendorWebhookDelivery[]
+  reviews                VendorReview[]
 
   @@unique([vendorAddress, itemRef])
   @@index([vendorAddress, createdAt])
@@ -199,10 +200,11 @@ model VendorProfile {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  accountDetails   VendorAccountDetails?
-  trackingSettings VendorTrackingSettings?
-  escrows          Escrow[]                @relation("VendorEscrows")
+  accountDetails    VendorAccountDetails?
+  trackingSettings  VendorTrackingSettings?
+  escrows           Escrow[]                @relation("VendorEscrows")
   webhookDeliveries VendorWebhookDelivery[]
+  reviews           VendorReview[]
 }
 
 model VendorAccountDetails {
@@ -408,4 +410,32 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([occurredAt])
   @@index([action])
+}
+
+// Issue #1414 - Vendor reviews model
+model VendorReview {
+  id               String    @id @default(cuid())
+  escrowId         String    @unique
+  vendorAddress    String
+  rating           Int
+  comment          String?   @db.VarChar(500)
+  createdAt        DateTime  @default(now())
+  // Issue #1415 - Vendor reply fields
+  vendorReply      String?   @db.VarChar(500)
+  vendorRepliedAt  DateTime?
+
+  escrow  Escrow         @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+  vendor  VendorProfile  @relation(fields: [vendorAddress], references: [address], onDelete: Cascade)
+
+  @@index([vendorAddress, createdAt])
+  @@index([createdAt])
+}
+
+// Issue #1413 - Buyer notification preferences
+model BuyerPreferences {
+  buyerAddress        String   @id
+  channels            String[] @default(["EMAIL", "SMS"])
+  mutedNotifications  String[] @default([])
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 }
