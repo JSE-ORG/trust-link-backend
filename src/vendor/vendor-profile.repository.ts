@@ -10,7 +10,10 @@ import { CreateVendorProfileDto } from './dto/create-vendor-profile.dto';
 import { UpdateVendorProfileDto } from './dto/update-vendor-profile.dto';
 import { UpdateNotificationPreferencesDto } from './dto/update-notification-preferences.dto';
 import { NotificationPreferencesResponseDto } from './dto/notification-preferences-response.dto';
-import { DEFAULT_NOTIFICATION_CHANNELS } from './vendor.constants';
+import {
+  DEFAULT_DELAY_THRESHOLD_HOURS,
+  DEFAULT_NOTIFICATION_CHANNELS,
+} from './vendor.constants';
 import { VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION } from './vendor-profile.constants';
 
 /** Columns the admin vendor list can be sorted by (#1317). */
@@ -189,6 +192,24 @@ export class VendorProfileRepository {
     };
   }
 
+  /**
+   * The two settings the tracking poll needs to decide on a STALLED alert
+   * (#1378), with the schema defaults when the vendor has no settings row.
+   */
+  async findTrackingAlertSettings(
+    address: string,
+  ): Promise<{ delayThresholdHours: number; notifyOnDelay: boolean }> {
+    const settings = await this.prisma.vendorTrackingSettings.findUnique({
+      where: { vendorAddress: address },
+      select: { delayThresholdHours: true, notifyOnDelay: true },
+    });
+    return {
+      delayThresholdHours:
+        settings?.delayThresholdHours ?? DEFAULT_DELAY_THRESHOLD_HOURS,
+      notifyOnDelay: settings?.notifyOnDelay ?? true,
+    };
+  }
+
   /** Returns notification preferences for the vendor, falling back to platform defaults if not configured. */
   async findNotificationPreferences(
     address: string,
@@ -210,7 +231,8 @@ export class VendorProfileRepository {
       webhookUrl: settings?.webhookUrl ?? null,
       webhookEvents: settings?.webhookEvents ?? [],
       enableTracking: settings?.enableTracking ?? true,
-      delayThresholdHours: settings?.delayThresholdHours ?? 24,
+      delayThresholdHours:
+        settings?.delayThresholdHours ?? DEFAULT_DELAY_THRESHOLD_HOURS,
       deliveryConfirmation: settings?.deliveryConfirmation ?? true,
       trackingHistoryRetentionDays:
         settings?.trackingHistoryRetentionDays ?? 90,

@@ -53,6 +53,7 @@ const SMS_MESSAGES: Record<NotificationType, string> = {
   DISPUTE_MESSAGE: 'New dispute message: ',
   RELEASE_REMINDER: 'Escrow release coming up: ',
   SHIP_REMINDER: 'Please ship your escrow: ',
+  STALLED: 'Shipment not moving: ',
 };
 
 export function formatSmsMessage(
@@ -101,6 +102,7 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
   | 'SENDGRID_TEMPLATE_SHIP_REMINDER'
   | 'SENDGRID_TEMPLATE_DISPUTE_RESPONSE'
   | 'SENDGRID_TEMPLATE_DISPUTE_MESSAGE'
+  | 'SENDGRID_TEMPLATE_STALLED'
 > = {
   FUNDED: 'SENDGRID_TEMPLATE_FUNDED',
   SHIPPED: 'SENDGRID_TEMPLATE_SHIPPED',
@@ -115,6 +117,7 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
   SHIP_REMINDER: 'SENDGRID_TEMPLATE_SHIP_REMINDER',
   DISPUTE_RESPONSE: 'SENDGRID_TEMPLATE_DISPUTE_RESPONSE',
   DISPUTE_MESSAGE: 'SENDGRID_TEMPLATE_DISPUTE_MESSAGE',
+  STALLED: 'SENDGRID_TEMPLATE_STALLED',
 };
 
 /**
@@ -553,6 +556,15 @@ export class NotificationsService implements OnModuleInit {
     return this.dispatchToVendor('DELAYED', escrow);
   }
 
+  /**
+   * Tells the vendor that a SHIPPED parcel has had no new carrier checkpoint
+   * for longer than their `delayThresholdHours` (#1378). Gated by
+   * `notifyOnDelay`, like carrier-reported delays.
+   */
+  notifyShipmentStalled(escrow: EscrowRecord): Promise<void> {
+    return this.dispatchToVendor('STALLED', escrow);
+  }
+
   /** Notifies the vendor about a shipment exception according to their preferences. */
   notifyShipmentException(escrow: EscrowRecord): Promise<void> {
     return this.dispatchToVendor('EXCEPTION', escrow);
@@ -681,7 +693,12 @@ export class NotificationsService implements OnModuleInit {
     if (type === 'DELIVERED' && prefs?.notifyOnDelivery === false) {
       return;
     }
-    if (type === 'DELAYED' && prefs?.notifyOnDelay === false) {
+    // #1378 — a stalled shipment is a delay the carrier did not report, so
+    // it shares the notifyOnDelay opt-out.
+    if (
+      (type === 'DELAYED' || type === 'STALLED') &&
+      prefs?.notifyOnDelay === false
+    ) {
       return;
     }
     if (type === 'EXCEPTION' && prefs?.notifyOnException === false) {

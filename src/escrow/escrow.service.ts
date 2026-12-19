@@ -20,6 +20,8 @@ import { LogisticsProviderRegistry } from '../logistics/logistics-provider.regis
 import { CacheService } from '../cache/cache.service';
 import { ContractService } from '../stellar/contract.service';
 import { EscrowResponseDto } from './dto/escrow-response.dto';
+import { TrackingHistoryResponseDto } from './dto/tracking-history-response.dto';
+import { TrackingEventRepository } from './tracking-event.repository';
 import { CreateEscrowDto } from './dto/create-escrow.dto';
 import { BuyerSummaryDto } from './dto/buyer-summary.dto';
 import { EvidenceUploadResponseDto } from './dto/evidence-upload.dto';
@@ -133,6 +135,9 @@ export class EscrowService {
     private readonly configService?: ConfigService,
     @Optional()
     private readonly webhooksService?: WebhooksService,
+    // #1377 — stored carrier checkpoints for the tracking history endpoint.
+    @Optional()
+    private readonly trackingEvents?: TrackingEventRepository,
   ) {}
 
   /**
@@ -182,6 +187,40 @@ export class EscrowService {
         'trustlink.escrow.id': id,
       },
       () => this.getTrackingInternal(id),
+    );
+  }
+
+  /**
+   * #1377 — Returns the carrier checkpoints the tracking poll stored for an
+   * escrow, oldest first. Same access rules as {@link getTracking}: the escrow
+   * must exist and carry a tracking id. Read from the database only, so the
+   * history stays available while the carrier API is slow or down.
+   *
+   * @throws NotFoundException if the escrow does not exist or has no tracking
+   *   id.
+   */
+  async getTrackingHistory(id: string): Promise<TrackingHistoryResponseDto> {
+    return this.traced(
+      'get_tracking_history',
+      { 'trustlink.escrow.id': id },
+      async () => {
+        const escrow = await this.findById(id);
+        if (!escrow.trackingId) {
+          throw new NotFoundException('Tracking information not available');
+        }
+        const events = (await this.trackingEvents?.findHistory(id)) ?? [];
+        return {
+          escrowId: escrow.id,
+          trackingId: escrow.trackingId,
+          carrier: escrow.carrier ?? null,
+          events: events.map((event) => ({
+            status: event.status,
+            location: event.location,
+            description: event.description,
+            occurredAt: event.occurredAt,
+          })),
+        };
+      },
     );
   }
 

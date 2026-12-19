@@ -1,6 +1,9 @@
 import {
+  BadGatewayException,
+  ConflictException,
   Injectable,
   Logger,
+  NotFoundException,
   OnApplicationShutdown,
   OnModuleInit,
   Optional,
@@ -13,11 +16,46 @@ import { ContractService } from '../stellar/contract.service';
 import { ConfigService } from '../config/config.service';
 import { TEN_MINUTES_MS } from '../common/constants/time.constants';
 import { NotificationsService } from '../notifications/notifications.service';
+import { TrackingEventRepository } from '../escrow/tracking-event.repository';
+import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
+import { DEFAULT_DELAY_THRESHOLD_HOURS } from '../vendor/vendor.constants';
+import type {
+  TrackingDetails,
+  TrackingEvent,
+} from '../logistics/logistics.service';
+import type { EscrowState } from '../prisma/prisma.service';
 
 /** Max escrows the tracking poll evaluates in a single cycle. */
 const TRACKING_POLL_BATCH_SIZE = 50;
 /** Max concurrent carrier calls within a single tracking poll cycle. */
 const TRACKING_POLL_CONCURRENCY = 5;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** The escrow fields the per-shipment processing reads. */
+interface ShipmentRow {
+  id: string;
+  trackingId: string | null;
+  carrier: string | null;
+  contractEscrowId: bigint | null;
+  vendorAddress: string;
+  lastNotifiedTrackingStatus?: string | null;
+  stallNotifiedCheckpointAt?: Date | null;
+}
+
+/** Result of `POST /admin/escrows/:id/tracking/refresh` (#1379). */
+export interface TrackingRefreshResult {
+  escrowId: string;
+  /** Status the carrier reported, e.g. IN_TRANSIT or DELIVERED. */
+  carrierStatus: string;
+  carrier: string | null;
+  estimatedDelivery: Date | null;
+  events: TrackingEvent[];
+  previousState: EscrowState;
+  /** Escrow state after processing; DELIVERED once delivery was recorded. */
+  state: EscrowState;
+  refreshedAt: Date;
+}
 
 @Injectable()
 export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
@@ -51,6 +89,12 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
     private readonly notificationsService?: NotificationsService,
     @Optional()
     private readonly metrics?: MetricsService,
+    // #1377 — stores every carrier checkpoint the poll sees.
+    @Optional()
+    private readonly trackingEvents?: TrackingEventRepository,
+    // #1378 — per-vendor delayThresholdHours / notifyOnDelay.
+    @Optional()
+    private readonly vendorProfiles?: VendorProfileRepository,
   ) {}
 
   /**
@@ -160,7 +204,9 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
               'trustlink.escrow.id': escrow.id,
               'trustlink.escrow.vendor_address': escrow.vendorAddress,
             },
-            () => this.processShipment(escrow),
+            async () => {
+              await this.processShipment(escrow);
+            },
           ),
       );
     } catch (error) {
@@ -220,19 +266,14 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
    * original loop body becomes a `return` here, which has the same effect:
    * the escrow is skipped and the next one is handled.
    */
-  private async processShipment(escrow: {
-    id: string;
-    trackingId: string | null;
-    carrier: string | null;
-    contractEscrowId: bigint | null;
-    vendorAddress: string;
-    lastNotifiedTrackingStatus?: string | null;
-  }): Promise<void> {
+  private async processShipment(
+    escrow: ShipmentRow,
+  ): Promise<TrackingDetails | null> {
     try {
       // The repository query already excludes these rows (#960); the guards
       // keep a stale or hand-built row from reaching the carrier or the chain.
       if (!escrow.trackingId) {
-        return;
+        return null;
       }
       // `record_delivery` addresses the escrow by the contract's own id, so an
       // unmapped row has no call to make.
@@ -244,13 +285,14 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
             eventType: 'tracking_poll',
           }),
         );
-        return;
+        return null;
       }
 
       const status = await this.logisticsRegistry.getStatus(
         escrow.carrier,
         escrow.trackingId,
       );
+      await this.storeCheckpoints(escrow.id, status.events);
       if (status.status === 'DELAYED' || status.status === 'EXCEPTION') {
         if (
           this.notificationsService &&
@@ -285,7 +327,7 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
             );
           }
         }
-        return;
+        return status;
       }
       if (escrow.lastNotifiedTrackingStatus) {
         await this.escrowRepository.updateLastNotifiedTrackingStatus?.(
@@ -294,7 +336,8 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
         );
       }
       if (status.status !== 'DELIVERED') {
-        return;
+        await this.checkForStall(escrow, status.events);
+        return status;
       }
 
       // #960 — The repository excludes unmapped escrows (no contractEscrowId)
@@ -304,7 +347,7 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
       // cleared so the next poll cycle retries.
       const claimed = await this.escrowRepository.claimDelivery(escrow.id);
       if (!claimed) {
-        return;
+        return status;
       }
 
       try {
@@ -337,8 +380,196 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
         await this.escrowRepository.clearDeliveryClaim(escrow.id);
         throw error;
       }
+      return status;
     } finally {
       await this.escrowRepository.markTrackingChecked(escrow.id);
     }
+  }
+
+  /**
+   * #1379 — Runs the poll's per-escrow processing for one escrow now and
+   * returns what the carrier reported.
+   *
+   * Uses the same `processShipment` as the cycle, so checkpoints are stored,
+   * delay/stall alerts fire and a DELIVERED status is recorded on-chain. The
+   * existing delivery claim keeps a refresh that overlaps the poll from
+   * recording the delivery twice.
+   *
+   * @throws NotFoundException if the escrow does not exist.
+   * @throws ConflictException if it is not SHIPPED, has no tracking id, or is
+   *   not yet mapped to its on-chain escrow (delivery could not be recorded).
+   * @throws BadGatewayException if the carrier lookup or delivery recording
+   *   fails.
+   */
+  async refreshEscrow(escrowId: string): Promise<TrackingRefreshResult> {
+    const escrow = await this.escrowRepository.findById(escrowId);
+    if (!escrow) {
+      throw new NotFoundException('Escrow not found');
+    }
+    if (escrow.state !== 'SHIPPED') {
+      throw new ConflictException(
+        `Tracking can only be refreshed for a SHIPPED escrow; this escrow is ${escrow.state}.`,
+      );
+    }
+    if (!escrow.trackingId) {
+      throw new ConflictException('Escrow has no tracking id.');
+    }
+    if (escrow.contractEscrowId === null) {
+      throw new ConflictException(
+        'Escrow is not yet linked to its on-chain escrow, so a delivery could not be recorded.',
+      );
+    }
+
+    let status: TrackingDetails | null;
+    try {
+      status = await this.traced(
+        'worker.tracking_poll.refresh',
+        {
+          'trustlink.escrow.id': escrow.id,
+          'trustlink.escrow.vendor_address': escrow.vendorAddress,
+        },
+        () => this.processShipment(escrow),
+      );
+    } catch (error) {
+      throw new BadGatewayException(
+        `Tracking refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!status) {
+      // Unreachable after the guards above; kept so the type is exact.
+      throw new ConflictException('Escrow has no tracking id.');
+    }
+
+    const updated = await this.escrowRepository.findById(escrow.id);
+    return {
+      escrowId: escrow.id,
+      carrierStatus: status.status,
+      carrier: status.carrier ?? escrow.carrier ?? null,
+      estimatedDelivery: status.estimatedDelivery ?? null,
+      events: status.events,
+      previousState: escrow.state,
+      state: updated?.state ?? escrow.state,
+      refreshedAt: new Date(),
+    };
+  }
+
+  /**
+   * #1377 — Stores the carrier's checkpoints. Repeat polls insert nothing
+   * (unique per escrow, status and timestamp). A storage failure is logged
+   * and never blocks delivery recording.
+   */
+  private async storeCheckpoints(
+    escrowId: string,
+    events: TrackingEvent[] | undefined,
+  ): Promise<void> {
+    if (!this.trackingEvents || !events?.length) {
+      return;
+    }
+    try {
+      await this.trackingEvents.recordCheckpoints(
+        escrowId,
+        events.map((event) => ({
+          status: event.status,
+          location: event.location ?? null,
+          description: event.description,
+          occurredAt: event.timestamp,
+        })),
+      );
+    } catch (error) {
+      this.logger.error(
+        JSON.stringify({
+          msg: 'tracking_poll.checkpoint_store_failed',
+          escrowId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+  }
+
+  /**
+   * #1378 — Sends the vendor one STALLED alert when the newest carrier
+   * checkpoint is older than their `delayThresholdHours`.
+   *
+   * The newest checkpoint is the later of the stored history and the events
+   * the carrier just returned. The alert is claimed for that checkpoint's
+   * timestamp before sending, so it is not repeated until a newer checkpoint
+   * arrives. Vendors with `notifyOnDelay: false` are skipped. Failures are
+   * logged and never block the rest of the poll.
+   */
+  private async checkForStall(
+    escrow: ShipmentRow,
+    events: TrackingEvent[] | undefined,
+  ): Promise<void> {
+    if (!this.notificationsService) {
+      return;
+    }
+    try {
+      const latest = await this.latestCheckpointAt(escrow.id, events);
+      if (!latest) {
+        return;
+      }
+      const settings = (await this.vendorProfiles?.findTrackingAlertSettings(
+        escrow.vendorAddress,
+      )) ?? {
+        delayThresholdHours: DEFAULT_DELAY_THRESHOLD_HOURS,
+        notifyOnDelay: true,
+      };
+      if (
+        Date.now() - latest.getTime() <=
+        settings.delayThresholdHours * HOUR_MS
+      ) {
+        return;
+      }
+      if (
+        escrow.stallNotifiedCheckpointAt &&
+        new Date(escrow.stallNotifiedCheckpointAt).getTime() ===
+          latest.getTime()
+      ) {
+        return;
+      }
+      if (!settings.notifyOnDelay) {
+        return;
+      }
+      const claimed = await this.escrowRepository.claimStallNotification(
+        escrow.id,
+        latest,
+      );
+      if (!claimed) {
+        return;
+      }
+      const record = await this.escrowRepository.findById(escrow.id);
+      if (record) {
+        await this.notificationsService.notifyShipmentStalled(record);
+      }
+    } catch (error) {
+      this.logger.error(
+        JSON.stringify({
+          msg: 'tracking_poll.stall_notification_failed',
+          escrowId: escrow.id,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+  }
+
+  /** Newest checkpoint timestamp from storage or the carrier's response. */
+  private async latestCheckpointAt(
+    escrowId: string,
+    events: TrackingEvent[] | undefined,
+  ): Promise<Date | null> {
+    let latest: number | null = null;
+    for (const event of events ?? []) {
+      const time = new Date(event.timestamp).getTime();
+      if (!Number.isNaN(time) && (latest === null || time > latest)) {
+        latest = time;
+      }
+    }
+    const stored = await this.trackingEvents?.findLatestOccurredAt(escrowId);
+    if (stored && (latest === null || stored.getTime() > latest)) {
+      latest = stored.getTime();
+    }
+    return latest === null ? null : new Date(latest);
   }
 }

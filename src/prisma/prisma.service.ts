@@ -35,6 +35,7 @@ export const NOTIFICATION_TYPES = [
   'SHIP_REMINDER',
   'DISPUTE_RESPONSE',
   'DISPUTE_MESSAGE',
+  'STALLED',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type DisputeState =
@@ -61,6 +62,8 @@ export interface EscrowRecord {
   carrier: string | null;
   trackingCheckedAt?: Date | null;
   lastNotifiedTrackingStatus?: string | null;
+  /** Checkpoint a STALLED alert was last sent for (#1378). */
+  stallNotifiedCheckpointAt?: Date | null;
   shippedAt?: Date | null;
   deliveredAt: Date | null;
   deliveryRecordedAt: Date | null;

@@ -46,6 +46,7 @@ import { EscrowWithPaymentUrlResponseDto } from './dto/escrow-with-payment-url-r
 import { EvidenceUploadResponseDto } from './dto/evidence-upload.dto';
 import { EvidenceUploadQueryDto } from './dto/evidence-upload-query.dto';
 import { TrackingResponseDto } from './dto/tracking-response.dto';
+import { TrackingHistoryResponseDto } from './dto/tracking-history-response.dto';
 import { BuyerContactUpdateResponseDto } from './dto/buyer-contact-update-response.dto';
 import { EscrowEventEntryDto } from './dto/escrow-event-entry.dto';
 import { DisputeResponseDto } from './dto/dispute-response.dto';
@@ -311,6 +312,38 @@ export class EscrowController {
     @Param('id', ParseUUIDPipe) id: string,
   ): ReturnType<EscrowService['getTracking']> {
     return this.escrowService.getTracking(id);
+  }
+
+  /**
+   * #1377 — Returns every carrier checkpoint stored for the escrow, oldest
+   * first. Same access rules as `GET /escrow/:id/tracking`, but read from the
+   * database, so it still answers while the carrier API is slow or down.
+   *
+   * @param id - UUID of the escrow
+   * @throws NotFoundException if the escrow does not exist or has no tracking id
+   */
+  @ApiOperation({
+    summary: 'Get the stored carrier checkpoint history for an escrow',
+  })
+  @ApiOkResponse({
+    description: 'Stored checkpoints, oldest first.',
+    type: TrackingHistoryResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found or not yet shipped.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @Get(':id/tracking/history')
+  async getTrackingHistory(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TrackingHistoryResponseDto> {
+    return this.escrowService.getTrackingHistory(id);
   }
 
   // ── Issue #28 ─────────────────────────────────────────────────────────────
