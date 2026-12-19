@@ -12,6 +12,7 @@ import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { isValidStellarPublicKey } from '../stellar/key-validation';
 import { EscrowRepository } from '../escrow/escrow.repository';
 import { VendorProfileRepository } from './vendor-profile.repository';
+import { VendorAccountDetailsRepository } from './vendor-account-details.repository';
 import { PublicVendorProfileDto } from './dto/public-vendor-profile.dto';
 import { CacheService } from '../cache/cache.service';
 
@@ -22,6 +23,7 @@ const PUBLIC_VENDOR_CACHE_TTL_SECONDS = 60;
 export class PublicVendorController {
   constructor(
     private readonly vendorProfileRepository: VendorProfileRepository,
+    private readonly accountDetailsRepository: VendorAccountDetailsRepository,
     @Inject(forwardRef(() => EscrowRepository))
     private readonly escrowRepository: EscrowRepository,
     @Optional() private readonly cache?: CacheService,
@@ -62,7 +64,10 @@ export class PublicVendorController {
       throw new NotFoundException(`Vendor with address ${address} not found`);
     }
 
-    const stats = await this.escrowRepository.getVendorPublicStats(address);
+    const [stats, accountDetails] = await Promise.all([
+      this.escrowRepository.getVendorPublicStats(address),
+      this.accountDetailsRepository.findByVendorAddress(address),
+    ]);
 
     const result = {
       businessName: vendor.businessName,
@@ -70,6 +75,7 @@ export class PublicVendorController {
       memberSince: vendor.createdAt,
       completedEscrows: stats.completedEscrows,
       disputeRate: stats.disputeRate,
+      verified: accountDetails?.verificationStatus === 'VERIFIED',
     };
     await this.cache?.set(cacheKey, result, PUBLIC_VENDOR_CACHE_TTL_SECONDS);
     return result;
