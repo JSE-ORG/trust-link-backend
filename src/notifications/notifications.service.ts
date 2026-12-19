@@ -38,6 +38,24 @@ const noopTwilio: TwilioClient = {
 };
 
 const MAX_ATTEMPTS = 3;
+const SMS_MESSAGES: Record<NotificationType, string> = {
+  FUNDED: 'Your escrow is funded: ',
+  SHIPPED: 'Your escrow has shipped: ',
+  DELIVERED: 'Your escrow was delivered: ',
+  DISPUTED: 'Your escrow is under dispute: ',
+  COMPLETED: 'Your escrow is complete: ',
+  REFUNDED: 'Your escrow was refunded: ',
+  CANCELLED: 'Your escrow was cancelled: ',
+  DELAYED: 'Shipment delayed: ',
+  EXCEPTION: 'Shipment exception: ',
+};
+
+export function formatSmsMessage(type: NotificationType, itemName: string): string {
+  const prefix = SMS_MESSAGES[type];
+  const available = Math.max(0, 160 - prefix.length);
+  const name = itemName.length > available ? itemName.slice(0, Math.max(0, available - 1)) + '…' : itemName;
+  return prefix + name;
+}
 
 type NotificationWriter =
   | NotificationRepository
@@ -877,7 +895,7 @@ export class NotificationsService implements OnModuleInit {
         );
         const response = await this.twilio.messages.create({
           to: recipientAddress,
-          body: this.smsBody(type, escrow, options),
+          body: formatSmsMessage(type, escrow.itemName),
           ...(this.config?.get('TWILIO_FROM_NUMBER')
             ? { from: this.config.get('TWILIO_FROM_NUMBER') }
             : {}),
@@ -915,7 +933,7 @@ export class NotificationsService implements OnModuleInit {
       type,
       channel: 'SMS',
       recipientAddress,
-      message: `${type}: ${escrow.itemName}`,
+      message: formatSmsMessage(type, escrow.itemName),
       providerMessageId,
       attemptCount,
       lastResponseCode,
