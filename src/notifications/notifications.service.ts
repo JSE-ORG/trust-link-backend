@@ -67,6 +67,8 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
   | 'SENDGRID_TEMPLATE_CANCELLED'
   | 'SENDGRID_TEMPLATE_DELAYED'
   | 'SENDGRID_TEMPLATE_EXCEPTION'
+  | 'SENDGRID_TEMPLATE_RELEASE_REMINDER'
+  | 'SENDGRID_TEMPLATE_SHIP_REMINDER'
 > = {
   FUNDED: 'SENDGRID_TEMPLATE_FUNDED',
   SHIPPED: 'SENDGRID_TEMPLATE_SHIPPED',
@@ -77,7 +79,18 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
   CANCELLED: 'SENDGRID_TEMPLATE_CANCELLED',
   DELAYED: 'SENDGRID_TEMPLATE_DELAYED',
   EXCEPTION: 'SENDGRID_TEMPLATE_EXCEPTION',
+  RELEASE_REMINDER: 'SENDGRID_TEMPLATE_RELEASE_REMINDER',
+  SHIP_REMINDER: 'SENDGRID_TEMPLATE_SHIP_REMINDER',
 };
+
+/**
+ * Optional context threaded through buyer/vendor dispatch. `paymentUrl`
+ * carries the escrow payment link so the buyer-facing sends (#1388) can
+ * include it in the email template data and the SMS body.
+ */
+interface DispatchOptions {
+  paymentUrl?: string;
+}
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -196,9 +209,65 @@ export class NotificationsService implements OnModuleInit {
    * produces an audit row with `attemptCount` / `lastResponseCode`. The
    * returned promise resolves once both channels have been attempted and
    * recorded; it does not reject on a provider failure.
+   *
+   * The buyer is notified too (#1386): the moment funds land in escrow is
+   * when the buyer most needs confirmation. Buyer dispatch prefers the
+   * stored contact details and records an undeliverable row when none are
+   * on file yet.
    */
-  notifyFunded(escrow: EscrowRecord): Promise<void> {
-    return this.dispatchToVendor('FUNDED', escrow);
+  async notifyFunded(escrow: EscrowRecord): Promise<void> {
+    await this.dispatchToBuyer('FUNDED', escrow);
+    await this.dispatchToVendor('FUNDED', escrow);
+  }
+
+  /**
+   * Sends the buyer their escrow payment link (#1388). Called after the
+   * vendor stores buyer contact details via `PATCH /escrow/:id/buyer-contact`,
+   * so TrustLink delivers the link itself instead of relying on the vendor
+   * to copy it into a chat. Reuses the FUNDED template; the payment URL is
+   * passed as dispatch context.
+   */
+  notifyPaymentLink(escrow: EscrowRecord, paymentUrl: string): Promise<void> {
+    return this.dispatchToBuyer('FUNDED', escrow, { paymentUrl });
+  }
+
+  /**
+   * Reminds the buyer that their delivered escrow will auto-release soon
+   * unless they open a dispute (#1389).
+   */
+  notifyReleaseReminder(escrow: EscrowRecord): Promise<void> {
+    return this.dispatchToBuyer('RELEASE_REMINDER', escrow);
+  }
+
+  /**
+   * Reminds the vendor that a funded escrow is still awaiting shipment
+   * (#1390), over their configured notification channels.
+   */
+  notifyShipReminder(escrow: EscrowRecord): Promise<void> {
+    return this.dispatchToVendor('SHIP_REMINDER', escrow);
+  }
+
+  /**
+   * Returns the subset of `escrowIds` that have NOT yet received a
+   * notification of `type`. Used by the reminder jobs so each escrow is
+   * reminded at most once — the Notification audit rows double as the
+   * dedupe ledger, surviving worker restarts.
+   */
+  async unnotifiedEscrowIds(
+    escrowIds: string[],
+    type: NotificationType,
+  ): Promise<string[]> {
+    if (escrowIds.length === 0) {
+      return [];
+    }
+    if (!('findEscrowIdsWithType' in this.notifications)) {
+      return escrowIds;
+    }
+    const notified = await this.notifications.findEscrowIdsWithType(
+      type,
+      escrowIds,
+    );
+    return escrowIds.filter((id) => !notified.has(id));
   }
 
   /**
@@ -305,6 +374,7 @@ export class NotificationsService implements OnModuleInit {
   private async dispatchToBuyer(
     type: NotificationType,
     escrow: EscrowRecord,
+    options?: DispatchOptions,
   ): Promise<void> {
     const escrowData = escrow as EscrowRecord & {
       buyerContactEmail?: string | null;
@@ -329,7 +399,7 @@ export class NotificationsService implements OnModuleInit {
           'trustlink.notification.channel': 'email',
           'trustlink.escrow.id': escrow.id,
         },
-        () => this.dispatchEmail(type, escrow, resolvedEmail),
+        () => this.dispatchEmail(type, escrow, resolvedEmail, options),
       );
     }
 
@@ -341,7 +411,7 @@ export class NotificationsService implements OnModuleInit {
           'trustlink.notification.channel': 'sms',
           'trustlink.escrow.id': escrow.id,
         },
-        () => this.dispatchSms(type, escrow, resolvedPhone),
+        () => this.dispatchSms(type, escrow, resolvedPhone, options),
       );
     }
 
@@ -543,6 +613,7 @@ export class NotificationsService implements OnModuleInit {
     type: NotificationType,
     escrow: EscrowRecord,
     recipientAddress: string,
+    options?: DispatchOptions,
   ): Promise<void> {
     const requestId = crypto.randomUUID();
     let providerMessageId: string | null = null;
@@ -613,6 +684,7 @@ export class NotificationsService implements OnModuleInit {
           dynamicTemplateData: {
             escrowId: escrow.id,
             itemName: escrow.itemName,
+            ...(options?.paymentUrl ? { paymentUrl: options.paymentUrl } : {}),
           },
           headers: { 'X-Request-ID': requestId },
         });
@@ -661,6 +733,7 @@ export class NotificationsService implements OnModuleInit {
     type: NotificationType,
     escrow: EscrowRecord,
     recipientAddress: string,
+    options?: DispatchOptions,
   ): Promise<void> {
     const requestId = crypto.randomUUID();
     let providerMessageId: string | null = null;
@@ -686,7 +759,9 @@ export class NotificationsService implements OnModuleInit {
         );
         const response = await this.twilio.messages.create({
           to: recipientAddress,
-          body: `${type}: ${escrow.itemName}`,
+          body: options?.paymentUrl
+            ? `${type}: ${escrow.itemName} Pay here: ${options.paymentUrl}`
+            : `${type}: ${escrow.itemName}`,
           ...(this.config?.get('TWILIO_FROM_NUMBER')
             ? { from: this.config.get('TWILIO_FROM_NUMBER') }
             : {}),
