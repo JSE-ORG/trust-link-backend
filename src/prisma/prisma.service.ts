@@ -31,6 +31,8 @@ export const NOTIFICATION_TYPES = [
   'CANCELLED',
   'DELAYED',
   'EXCEPTION',
+  'RELEASE_REMINDER',
+  'SHIP_REMINDER',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type DisputeState =

@@ -1108,11 +1108,18 @@ export class EscrowService {
     const encryptedEmail = dto.email ? encryptContact(dto.email) : null;
     const encryptedPhone = dto.phone ? encryptContact(dto.phone) : null;
 
-    await this.escrowRepository.saveBuyerContact(
+    const updated = await this.escrowRepository.saveBuyerContact(
       escrowId,
       encryptedEmail,
       encryptedPhone,
     );
+
+    // #1388 — TrustLink delivers the payment link itself now that a
+    // reachable buyer contact exists, instead of relying on the vendor to
+    // copy it into a chat. Fire-and-forget like every other notification.
+    this.notificationsService
+      .notifyPaymentLink(updated, this.buildPaymentUrl(escrowId))
+      .catch((err) => this.logger.error('notifyPaymentLink failed', err));
 
     this.logger.log(
       JSON.stringify({
