@@ -127,6 +127,13 @@ export class VendorProfileRepository {
     });
   }
 
+  async markEmailBouncing(address: string, bouncedAt: Date): Promise<void> {
+    await this.prisma.vendorProfile.update({
+      where: { address },
+      data: { emailBouncing: true, emailBouncedAt: bouncedAt },
+    });
+  }
+
   /** Updates notification preferences for the vendor, creating tracking settings if they don't exist. */
   async updateNotificationPreferences(
     address: string,
@@ -143,6 +150,7 @@ export class VendorProfileRepository {
         notifyOnCancellation: dto.notifyOnCancellation ?? true,
         notifyOnRelease: dto.notifyOnRelease ?? true,
         notifyOnRefund: dto.notifyOnRefund ?? true,
+        weeklySummary: dto.weeklySummary ?? false,
         notificationChannels: dto.notificationChannels ?? [
           ...DEFAULT_NOTIFICATION_CHANNELS,
         ],
@@ -168,6 +176,9 @@ export class VendorProfileRepository {
         }),
         ...(dto.notifyOnRefund !== undefined && {
           notifyOnRefund: dto.notifyOnRefund,
+        }),
+        ...(dto.weeklySummary !== undefined && {
+          weeklySummary: dto.weeklySummary,
         }),
         ...(dto.notificationChannels !== undefined && {
           notificationChannels: dto.notificationChannels,
@@ -202,6 +213,7 @@ export class VendorProfileRepository {
       notifyOnCancellation: settings?.notifyOnCancellation ?? true,
       notifyOnRelease: settings?.notifyOnRelease ?? true,
       notifyOnRefund: settings?.notifyOnRefund ?? true,
+      weeklySummary: settings?.weeklySummary ?? false,
       notificationChannels: settings?.notificationChannels ?? [
         ...DEFAULT_NOTIFICATION_CHANNELS,
       ],

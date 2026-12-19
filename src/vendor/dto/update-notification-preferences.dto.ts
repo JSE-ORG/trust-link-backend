@@ -72,6 +72,14 @@ export class UpdateNotificationPreferencesDto {
   notifyOnRefund?: boolean;
 
   @ApiPropertyOptional({
+    description: 'Whether to receive a weekly summary email.',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  weeklySummary?: boolean;
+
+  @ApiPropertyOptional({
     description:
       'Preferred notification channels. At least one required, maximum two.',
     enum: [NotificationChannel],
