@@ -10,6 +10,7 @@ import { NotificationRepository } from './notification.repository';
 import { NotificationCleanupService } from './notification-cleanup.service';
 import { SENDGRID_CLIENT, TWILIO_CLIENT } from './notifications.tokens';
 import { VendorModule } from '../vendor/vendor.module';
+import { VendorWebhookModule } from '../vendor-webhooks/vendor-webhook.module';
 
 const logger = new Logger('NotificationsModule');
 
@@ -53,7 +54,7 @@ export function createTwilioClient(
 }
 
 @Module({
-  imports: [PrismaModule, ConfigModule, forwardRef(() => VendorModule)],
+  imports: [PrismaModule, ConfigModule, forwardRef(() => VendorModule), VendorWebhookModule],
   providers: [
     NotificationsService,
     // Issue #845: both the dispatch paths and the retry workers write

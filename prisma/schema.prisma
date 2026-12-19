@@ -67,6 +67,7 @@ model Escrow {
   notifications          Notification[]
   vendor                 VendorProfile  @relation("VendorEscrows", fields: [vendorAddress], references: [address], onDelete: Restrict)
   events                 EscrowEvent[]
+  webhookDeliveries       VendorWebhookDelivery[]
 
   @@unique([vendorAddress, itemRef])
   @@index([vendorAddress, createdAt])
@@ -162,6 +163,7 @@ model VendorProfile {
   accountDetails   VendorAccountDetails?
   trackingSettings VendorTrackingSettings?
   escrows          Escrow[]                @relation("VendorEscrows")
+  webhookDeliveries VendorWebhookDelivery[]
 }
 
 model VendorAccountDetails {
@@ -300,6 +302,36 @@ model FailedTransaction {
 // Issues #498, #499 - Persistent storage for rotated provider credentials
 // (e.g. the logistics API key), so a rotation survives restarts and
 // propagates across replicas instead of living only in process memory.
+
+
+enum VendorWebhookDeliveryStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+model VendorWebhookDelivery {
+  id             String                         @id @default(uuid())
+  vendorAddress  String
+  escrowId       String?
+  eventType      String
+  payload        Json
+  status         VendorWebhookDeliveryStatus   @default(PENDING)
+  attemptCount   Int                            @default(0)
+  lastStatusCode Int?
+  lastError      String?
+  nextAttemptAt  DateTime?
+  createdAt      DateTime                       @default(now())
+  updatedAt      DateTime                       @updatedAt
+
+  vendor VendorProfile @relation(fields: [vendorAddress], references: [address], onDelete: Cascade)
+  escrow Escrow?       @relation(fields: [escrowId], references: [id], onDelete: SetNull)
+
+  @@index([vendorAddress, createdAt])
+  @@index([status, nextAttemptAt])
+  @@index([escrowId])
+}
+
 model ProviderCredential {
   provider     String   @id
   encryptedKey String

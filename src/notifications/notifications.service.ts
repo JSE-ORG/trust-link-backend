@@ -19,6 +19,7 @@ import { decryptContact } from '../common/sanitization/contact-encryption.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 import { VendorAccountDetailsService } from '../vendor/vendor-account-details.service';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor/vendor.constants';
+import { VendorWebhookService } from '../vendor-webhooks/vendor-webhook.service';
 
 interface SendGridClient {
   send(message: Record<string, unknown>): Promise<unknown>;
@@ -207,10 +208,8 @@ export class NotificationsService implements OnModuleInit {
     private readonly vendorProfiles?: VendorProfileRepository,
     @Optional()
     private readonly tracing?: TracingService,
-    // #1391 — VendorAccountDetails carries the vendor's preferred language.
-    // Optional so directly-constructed services (specs) still work.
     @Optional()
-    private readonly accountDetails?: VendorAccountDetailsService,
+    private readonly vendorWebhooks?: VendorWebhookService,
   ) {}
 
   /**
@@ -594,6 +593,10 @@ export class NotificationsService implements OnModuleInit {
     if (type === 'REFUNDED' && prefs?.notifyOnRefund === false) {
       return;
     }
+
+    await this.vendorWebhooks?.dispatch(type, escrow).catch((error) =>
+      this.logger.error(`Vendor webhook dispatch failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
 
     const channels = prefs?.notificationChannels ?? [
       ...DEFAULT_NOTIFICATION_CHANNELS,

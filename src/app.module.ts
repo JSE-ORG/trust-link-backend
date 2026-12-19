@@ -39,6 +39,7 @@ import { StressTestModule } from './stress-test/stress-test.module';
 import { DlqModule } from './dlq/dlq.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { WorkersModule } from './workers/workers.module';
+import { VendorWebhookModule } from './vendor-webhooks/vendor-webhook.module';
 
 export type AppThrottlerOptions = Exclude<
   ThrottlerModuleOptions,
@@ -77,6 +78,7 @@ export function buildThrottlerOptions(
     LogisticsModule,
     AuditLogModule,
     NotificationsModule,
+    VendorWebhookModule,
     ScheduleModule.forRoot(),
 
     // Auth

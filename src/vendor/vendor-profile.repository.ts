@@ -148,6 +148,7 @@ export class VendorProfileRepository {
         ],
         webhookUrl: dto.webhookUrl ?? null,
         webhookSecret: dto.webhookSecret ?? null,
+        webhookEvents: dto.webhookEvents ?? [],
       },
       update: {
         ...(dto.notifyOnDelivery !== undefined && {
@@ -177,6 +178,7 @@ export class VendorProfileRepository {
         ...(dto.webhookSecret !== undefined && {
           webhookSecret: dto.webhookSecret,
         }),
+        ...(dto.webhookEvents !== undefined && { webhookEvents: dto.webhookEvents }),
       },
     });
 
@@ -204,6 +206,7 @@ export class VendorProfileRepository {
         ...DEFAULT_NOTIFICATION_CHANNELS,
       ],
       webhookUrl: settings?.webhookUrl ?? null,
+      webhookEvents: settings?.webhookEvents ?? [],
       enableTracking: settings?.enableTracking ?? true,
       delayThresholdHours: settings?.delayThresholdHours ?? 24,
       deliveryConfirmation: settings?.deliveryConfirmation ?? true,

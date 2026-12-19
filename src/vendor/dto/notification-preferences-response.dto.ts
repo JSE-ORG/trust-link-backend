@@ -56,6 +56,9 @@ export class NotificationPreferencesResponseDto {
   })
   webhookUrl!: string | null;
 
+  @ApiProperty({ type: [String], description: 'Webhook event types; empty means all events.' })
+  webhookEvents!: string[];
+
   @ApiProperty({
     description: 'Whether real-time tracking updates are enabled.',
     example: true,
