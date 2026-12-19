@@ -46,6 +46,14 @@ export class UpdateNotificationPreferencesDto {
   notifyOnException?: boolean;
 
   @ApiPropertyOptional({
+    description: 'Whether to send cancellation notices to the vendor.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyOnCancellation?: boolean;
+
+  @ApiPropertyOptional({
     description:
       'Preferred notification channels. At least one required, maximum two.',
     enum: [NotificationChannel],
