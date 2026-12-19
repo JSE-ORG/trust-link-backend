@@ -147,6 +147,8 @@ export interface VendorTrackingSettingsRecord {
   webhookUrl: string | null;
   webhookSecret: string | null;
   notificationChannels: string[];
+  /** Webhook event filter; empty means every event (#1500). */
+  webhookEvents: string[];
   trackingHistoryRetentionDays: number;
   createdAt: Date;
   updatedAt: Date;

@@ -241,7 +241,9 @@ export class EscrowRepository {
    */
   async getBuyerSummary(
     buyerAddress: string,
-  ): Promise<Array<{ state: string; currency: string; count: number; total: number }>> {
+  ): Promise<
+    Array<{ state: string; currency: string; count: number; total: number }>
+  > {
     const rows = await this.prisma.escrow.groupBy({
       by: ['state', 'currency'],
       where: { buyerAddress },

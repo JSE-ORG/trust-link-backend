@@ -3,19 +3,17 @@ import * as crypto from 'crypto';
 import { resolve } from 'dns';
 import { promisify } from 'util';
 import { PrismaService } from '../prisma/prisma.service';
-import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 
 const dnsResolve = promisify(resolve);
 
-const dnsResolvePromise = promisify(dnsResolve);
-
-type PrivateAddress = 'loopback' | 'linklocal' | 'private';
-
 function isPrivateAddress(host: string): boolean {
-  const ipv4PrivateReg =
-    /^10\./ ||
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./ ||
-    /^192\.168\./;
+  // `a || b || c` on regex literals always yields the first one, so only
+  // 10.x was ever matched; test each private IPv4 range.
+  const ipv4PrivateRanges = [
+    /^10\./,
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./,
+    /^192\.168\./,
+  ];
   const ipv6LinkLocal = /^fe80:/;
   const ipv6UniqueLocal = /^fc00:/;
 
@@ -27,7 +25,7 @@ function isPrivateAddress(host: string): boolean {
     return true;
   }
 
-  if (ipv4PrivateReg.test(host)) {
+  if (ipv4PrivateRanges.some((range) => range.test(host))) {
     return true;
   }
 
@@ -38,11 +36,7 @@ function isPrivateAddress(host: string): boolean {
 export class WebhooksService {
   private readonly logger = new Logger(WebhooksService.name);
 
-  constructor(
-    private readonly prisma: PrismaService,
-    @Optional()
-    private readonly vendorProfiles?: VendorProfileRepository,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async dispatchEscrowEvent(
     vendorAddress: string,
@@ -50,10 +44,10 @@ export class WebhooksService {
     escrow: {
       id: string;
       state: string;
-      amount: any;
+      amount: unknown;
       currency: string;
-      itemRef?: string;
-      trackingId?: string;
+      itemRef?: string | null;
+      trackingId?: string | null;
     },
   ): Promise<void> {
     const settings = await this.prisma.vendorTrackingSettings.findUnique({
@@ -74,9 +68,7 @@ export class WebhooksService {
     try {
       const url = new URL(webhookUrl);
       if (url.protocol !== 'https:') {
-        this.logger.warn(
-          `Webhook URL ${webhookUrl} is not HTTPS, rejecting`,
-        );
+        this.logger.warn(`Webhook URL ${webhookUrl} is not HTTPS, rejecting`);
         return;
       }
 
@@ -90,7 +82,7 @@ export class WebhooksService {
 
       // Optionally do a DNS resolution check for link-local
       try {
-        await dnsResolvePromise(url.hostname);
+        await dnsResolve(url.hostname);
       } catch {
         this.logger.warn(
           `Failed to resolve webhook host ${url.hostname}, rejecting`,
@@ -128,7 +120,6 @@ export class WebhooksService {
     }, timeoutMs);
 
     try {
-      const fetch = await import('node-fetch');
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'X-TrustLink-Timestamp': occurredAt,
@@ -142,22 +133,18 @@ export class WebhooksService {
         headers['X-TrustLink-Signature'] = `sha256=${signature}`;
       }
 
-      const response = await fetch.default(webhookUrl, {
+      const response = await fetch(webhookUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
         signal: aborted.signal,
-        timeout: timeoutMs,
       });
 
       this.logger.log(
         `Webhook dispatched for escrow ${escrow.id} type ${eventType}, status: ${response.status}`,
       );
     } catch (err: unknown) {
-      const error =
-        err instanceof Error
-          ? err
-          : new Error(String(err));
+      const error = err instanceof Error ? err : new Error(String(err));
       if (error.name !== 'AbortError') {
         this.logger.error(
           `Webhook failed for escrow ${escrow.id} type ${eventType}: ${error.message}`,

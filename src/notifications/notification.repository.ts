@@ -37,7 +37,6 @@ export type AdminNotificationItem = {
   lastResponseCode: number | null;
 };
 
-
 export type RetryNotification = {
   id: string;
   status: NotificationStatus;

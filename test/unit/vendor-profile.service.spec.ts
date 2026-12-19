@@ -87,6 +87,7 @@ const trackingSettings = {
   webhookSecret: null,
   notificationChannels: ['EMAIL', 'SMS'],
   trackingHistoryRetentionDays: 90,
+  webhookEvents: [],
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 };
@@ -356,6 +357,7 @@ describe('VendorProfileService (issue #287)', () => {
         delayThresholdHours: 24,
         deliveryConfirmation: true,
         trackingHistoryRetentionDays: 90,
+        webhookEvents: [],
       };
       repository.findNotificationPreferences.mockResolvedValue(preferences);
 

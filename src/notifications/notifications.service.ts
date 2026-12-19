@@ -51,12 +51,20 @@ const SMS_MESSAGES: Record<NotificationType, string> = {
   EXCEPTION: 'Shipment exception: ',
   DISPUTE_RESPONSE: 'Dispute response received: ',
   DISPUTE_MESSAGE: 'New dispute message: ',
+  RELEASE_REMINDER: 'Escrow release coming up: ',
+  SHIP_REMINDER: 'Please ship your escrow: ',
 };
 
-export function formatSmsMessage(type: NotificationType, itemName: string): string {
+export function formatSmsMessage(
+  type: NotificationType,
+  itemName: string,
+): string {
   const prefix = SMS_MESSAGES[type];
   const available = Math.max(0, 160 - prefix.length);
-  const name = itemName.length > available ? itemName.slice(0, Math.max(0, available - 1)) + '…' : itemName;
+  const name =
+    itemName.length > available
+      ? itemName.slice(0, Math.max(0, available - 1)) + '…'
+      : itemName;
   return prefix + name;
 }
 
@@ -216,6 +224,11 @@ export class NotificationsService implements OnModuleInit {
     private readonly tracing?: TracingService,
     @Optional()
     private readonly vendorWebhooks?: VendorWebhookService,
+    // #1391 — VendorAccountDetails carries the vendor's preferred language.
+    // Optional so directly-constructed services (specs) still work. Restored
+    // after a merge dropped the parameter while the code using it remained.
+    @Optional()
+    private readonly accountDetails?: VendorAccountDetailsService,
   ) {}
 
   /**
@@ -685,9 +698,13 @@ export class NotificationsService implements OnModuleInit {
       return;
     }
 
-    await this.vendorWebhooks?.dispatch(type, escrow).catch((error) =>
-      this.logger.error(`Vendor webhook dispatch failed: ${error instanceof Error ? error.message : String(error)}`),
-    );
+    await this.vendorWebhooks
+      ?.dispatch(type, escrow)
+      .catch((error) =>
+        this.logger.error(
+          `Vendor webhook dispatch failed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
 
     const channels = prefs?.notificationChannels ?? [
       ...DEFAULT_NOTIFICATION_CHANNELS,
@@ -989,7 +1006,7 @@ export class NotificationsService implements OnModuleInit {
         );
         const response = await this.twilio.messages.create({
           to: recipientAddress,
-          body: formatSmsMessage(type, escrow.itemName),
+          body: this.smsBody(type, escrow, options),
           ...(this.config?.get('TWILIO_FROM_NUMBER')
             ? { from: this.config.get('TWILIO_FROM_NUMBER') }
             : {}),

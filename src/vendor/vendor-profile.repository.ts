@@ -178,7 +178,9 @@ export class VendorProfileRepository {
         ...(dto.webhookSecret !== undefined && {
           webhookSecret: dto.webhookSecret,
         }),
-        ...(dto.webhookEvents !== undefined && { webhookEvents: dto.webhookEvents }),
+        ...(dto.webhookEvents !== undefined && {
+          webhookEvents: dto.webhookEvents,
+        }),
       },
     });
 

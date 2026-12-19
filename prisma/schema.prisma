@@ -71,9 +71,9 @@ model Escrow {
 
   @@unique([vendorAddress, itemRef])
   @@index([vendorAddress, createdAt])
+  @@index([buyerAddress])
   @@index([vendorAddress, state])
-  @@index([vendorAddress, itemRef], map: "Escrow_vendorAddress_itemRef_idx")
-  @@index([vendorAddress, tags], type: Gin, map: "Escrow_vendorAddress_tags_gin_idx")
+  @@index([tags], type: Gin, map: "Escrow_tags_gin_idx")
   @@index([state, trackingId])
   @@index([state, trackingCheckedAt])
   @@index([state, createdAt])
@@ -269,6 +269,7 @@ model VendorTrackingSettings {
   webhookUrl                   String?
   webhookSecret                String?
   notificationChannels         String[] @default(["EMAIL"])
+  webhookEvents                String[] @default([])
   trackingHistoryRetentionDays Int      @default(90)
   createdAt                    DateTime @default(now())
   updatedAt                    DateTime @updatedAt

@@ -24,6 +24,7 @@ import {
   ApiOkResponse,
   ApiCreatedResponse,
 } from '@nestjs/swagger';
+import type { Response as ExpressResponse } from 'express';
 import { isUUID } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -63,7 +64,11 @@ export class EscrowController {
     private readonly auditLog: AuditLogService,
   ) {}
 
-  private async recordAdminEscrowAction(action: string, escrowId: string, user: AuthUser): Promise<void> {
+  private async recordAdminEscrowAction(
+    action: string,
+    escrowId: string,
+    user: AuthUser,
+  ): Promise<void> {
     if (user.role !== 'admin') return;
     await this.auditLog.append({
       action,
@@ -431,11 +436,11 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
-  shipEscrow(
+  async shipEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateShipmentDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['handleShipment']> {
     const result = await this.escrowService.handleShipment(
       id,
       user.address,
@@ -507,10 +512,10 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
-  cancelEscrow(
+  async cancelEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelEscrow']> {
     const result = await this.escrowService.cancelEscrow(
       id,
       user.address,
@@ -582,10 +587,10 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
-  cancelPendingEscrow(
+  async cancelPendingEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelPendingEscrow']> {
     const result = await this.escrowService.cancelPendingEscrow(
       id,
       user.address,
@@ -776,8 +781,12 @@ export class EscrowController {
     @Body() dto: UpdateTagsDto,
     @CurrentUser() user: AuthUser,
   ): Promise<EscrowResponseDto> {
-    const updated = await this.escrowService.updateTags(id, user.address, dto.tags);
-    return new EscrowResponseDto(updated);
+    const updated = await this.escrowService.updateTags(
+      id,
+      user.address,
+      dto.tags,
+    );
+    return this.escrowService.toPublicEscrow(updated);
   }
 
   /**
@@ -838,13 +847,10 @@ export class EscrowController {
   @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
   async getPaymentQr(
     @Param('id', ParseUUIDPipe) id: string,
+    @Response() res: ExpressResponse,
     @Query('format') format?: 'png' | 'svg',
-    @Response() res?: any,
   ): Promise<void> {
-    const qrBuffer = await this.escrowService.getPaymentQr(
-      id,
-      format ?? 'png',
-    );
+    const qrBuffer = await this.escrowService.getPaymentQr(id, format ?? 'png');
     const contentType = format === 'svg' ? 'image/svg+xml' : 'image/png';
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'private, max-age=300');

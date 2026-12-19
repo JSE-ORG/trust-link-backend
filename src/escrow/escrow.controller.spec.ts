@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
+import { AuditLogService } from '../audit-log/audit-log.service';
 import { bearer } from '../../test/auth-helper';
 import { JwtGuard } from '../auth/guards/jwt.guard';
 import { ConfigService } from '../config/config.service';
@@ -58,6 +59,8 @@ describe('EscrowController', () => {
         },
         { provide: EscrowService, useValue: escrowService },
         { provide: BuyerDisputeService, useValue: buyerDisputeService },
+        // The controller records admin actions in the audit log (#1509).
+        { provide: AuditLogService, useValue: { append: jest.fn() } },
       ],
     }).compile();
 
