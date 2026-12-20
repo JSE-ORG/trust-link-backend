@@ -433,4 +433,8 @@ export const configValidationSchema = Joi.object({
   // Retention window for SENT and FAILED notification rows (they hold the
   // recipient and message). PENDING rows are never pruned. Default: 180 days.
   NOTIFICATION_RETENTION_DAYS: Joi.number().integer().min(1).default(180),
+  // TTL (days) for unfunded escrows before they are automatically cancelled.
+  // Escrows in CREATED state with no contractEscrowId are cancelled after this period.
+  // Default: 14 days.
+  UNFUNDED_ESCROW_TTL_DAYS: Joi.number().integer().min(1).default(14),
 });

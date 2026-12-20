@@ -36,6 +36,8 @@ model Escrow {
   contractEscrowId       BigInt?        @unique
   itemName               String
   itemRef                String
+  itemDescription        String?
+  quantity               Int            @default(1)
   amount                 Decimal        @db.Decimal(18, 8)
   currency               String
   buyerAddress           String
@@ -43,6 +45,7 @@ model Escrow {
   state                  EscrowState    @default(CREATED)
   tags                   String[]       @default([])
   trackingId             String?
+  proofUrls              String[]       @default([])
   /// Logistics carrier for this escrow's tracking ID (e.g. "GIGL").
   /// Null on existing rows created before this column was added; callers
   /// treat null as the default carrier (GIGL).

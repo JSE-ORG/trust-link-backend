@@ -480,6 +480,7 @@ export class EscrowController {
       dto.trackingId,
       user.role === 'admin',
       dto.carrier,
+      dto.proofUrls,
     );
     await this.recordAdminEscrowAction('escrow.ship', id, user);
     return result;

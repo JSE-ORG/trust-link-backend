@@ -372,13 +372,21 @@ export class EscrowRepository {
     id: string,
     trackingId: string,
     carrier: string | null = null,
-  ): Promise<EscrowRecord> {
-    const result = await this.prisma.escrow.update({
-      where: { id },
-      data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date() },
+    proofUrls: string[] = [],
+  ): Promise<{ changed: boolean; record?: EscrowRecord }> {
+    const result = await this.prisma.escrow.updateMany({
+      where: { id, state: 'FUNDED' },
+      data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date(), proofUrls },
     });
     await this.invalidate(id);
-    return toEscrowRecord(result);
+
+    if (result.count === 0) {
+      const current = await this.findById(id);
+      return { changed: false, record: current };
+    }
+
+    const updated = await this.findById(id);
+    return { changed: true, record: updated };
   }
 
   /** Records when the tracking carrier was last checked for an escrow. */
@@ -561,16 +569,26 @@ export class EscrowRepository {
    * Transitions the escrow to CANCELLED, records the cancellation timestamp,
    * and invalidates the cache.
    */
-  async markCancelled(id: string): Promise<EscrowRecord> {
-    const result = await this.prisma.escrow.update({
-      where: { id },
+  async markCancelled(
+    id: string,
+    expectedState: string = 'FUNDED',
+  ): Promise<{ changed: boolean; record?: EscrowRecord }> {
+    const result = await this.prisma.escrow.updateMany({
+      where: { id, state: expectedState },
       data: {
         state: 'CANCELLED',
         cancelledAt: new Date(),
       },
     });
     await this.invalidate(id);
-    return toEscrowRecord(result);
+
+    if (result.count === 0) {
+      const current = await this.findById(id);
+      return { changed: false, record: current };
+    }
+
+    const updated = await this.findById(id);
+    return { changed: true, record: updated };
   }
 
   /**

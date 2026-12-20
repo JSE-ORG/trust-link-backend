@@ -26,6 +26,19 @@ export class EscrowResponseDto {
   })
   itemRef!: string;
 
+  @ApiPropertyOptional({
+    description: 'Detailed description of the item being escrowed.',
+    nullable: true,
+    example: 'Sony A7 IV with 24-105mm lens, black, in original packaging',
+  })
+  itemDescription?: string | null;
+
+  @ApiProperty({
+    description: 'Quantity of items.',
+    example: 1,
+  })
+  quantity!: number;
+
   @ApiProperty({
     description: 'Escrow amount in the given currency.',
     example: 2499.99,
@@ -59,6 +72,14 @@ export class EscrowResponseDto {
     example: 'TRK-1Z999AA10123456784',
   })
   trackingId!: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Array of proof of shipment URLs from the evidence bucket. Maximum 3 URLs.',
+    type: [String],
+    example: ['https://storage.example.com/proof-1.jpg'],
+  })
+  proofUrls?: string[];
 
   @ApiProperty({
     description:

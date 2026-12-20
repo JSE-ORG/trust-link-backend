@@ -9,9 +9,10 @@ import {
   Validate,
   ValidatorConstraint,
   type ValidatorConstraintInterface,
+  IsOptional,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsStellarAddress } from '../../common/validators/stellar-address.validator';
 import { supportedCurrencies } from '../../config/supported-currencies';
 
@@ -80,6 +81,29 @@ export class CreateEscrowDto {
     typeof value === 'string' ? value.trim() : value,
   )
   itemRef!: string;
+
+  @ApiPropertyOptional({
+    description: 'Detailed description of the item being escrowed.',
+    maxLength: 1000,
+    example: 'Sony A7 IV with 24-105mm lens, black, in original packaging',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000, { message: 'Item description must not exceed 1000 characters' })
+  @Transform(({ value }: { value: string }) => value?.trim())
+  itemDescription?: string;
+
+  @ApiPropertyOptional({
+    description: 'Quantity of items (1-1000, default 1).',
+    minimum: 1,
+    maximum: 1000,
+    example: 1,
+  })
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  @Max(1000, { message: 'Quantity must not exceed 1000' })
+  quantity?: number;
 
   @ApiProperty({
     description:
