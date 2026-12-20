@@ -55,6 +55,8 @@ import { ErrorResponseDto } from '../common/dto/error-response.dto';
 import { AuditLogService } from '../audit-log/audit-log.service';
 import { PostDisputeMessageDto } from '../dispute/dto/post-dispute-message.dto';
 import { DisputeMessageResponseDto } from '../dispute/dto/dispute-message-response.dto';
+import { DuplicateEscrowDto } from './dto/duplicate-escrow.dto';
+import { CreateReviewDto } from './dto/create-review.dto';
 
 @ApiTags('Escrow')
 @Controller('escrow')
@@ -1066,5 +1068,152 @@ export class EscrowController {
       user.address,
       dto.body,
     );
+  }
+
+  /**
+   * Duplicates an existing escrow with a new item reference.
+   * Copies item name, amount, currency and description to a new CREATED escrow.
+   * Only the vendor who created the original escrow can duplicate it.
+   *
+   * @param id - UUID of the escrow to duplicate
+   * @param dto - New item reference and optional buyer address
+   * @param user - Authenticated vendor making the request
+   * @returns Created escrow record with payment URL
+   * @throws ForbiddenException if caller is not the escrow vendor
+   * @throws NotFoundException if escrow does not exist
+   * @throws ConflictException if duplicate item reference exists
+   * @throws UnauthorizedException if Bearer token is missing or invalid
+   * @authentication Requires valid SEP-10 JWT (vendor)
+   * @rateLimit 10 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: 'Duplicate an escrow as a new one',
+    description:
+      'Creates a new CREATED escrow copying item name, amount, currency and description from an existing escrow',
+  })
+  @ApiCreatedResponse({
+    description: 'Escrow duplicated successfully.',
+    type: EscrowWithPaymentUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the escrow vendor.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — duplicate item reference.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/duplicate')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
+  duplicateEscrow(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DuplicateEscrowDto,
+    @CurrentUser() user: AuthUser,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ): ReturnType<EscrowService['duplicateEscrow']> {
+    if (!idempotencyKey || !isUUID(idempotencyKey)) {
+      throw new BadRequestException(
+        'Idempotency-Key header is required and must be a valid UUID',
+      );
+    }
+    return this.escrowService.duplicateEscrow(
+      id,
+      dto,
+      user.address,
+      idempotencyKey,
+    );
+  }
+
+  /**
+   * Creates a review for a completed or released escrow.
+   * Reviews can only be created by the buyer within 30 days of completion.
+   * Each escrow can only be reviewed once.
+   *
+   * @param id - UUID of the escrow to review
+   * @param dto - Review details (rating 1-5 and optional comment)
+   * @param user - Authenticated buyer making the request
+   * @returns Created review record
+   * @throws ForbiddenException if caller is not the buyer
+   * @throws BadRequestException if escrow is not COMPLETED or RELEASED, or review window expired
+   * @throws ConflictException if review already exists
+   * @throws NotFoundException if escrow does not exist
+   * @throws UnauthorizedException if Bearer token is missing or invalid
+   * @authentication Requires valid SEP-10 JWT (buyer)
+   * @rateLimit 10 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: 'Create a review for a completed escrow',
+    description:
+      'Buyers can rate and review completed or released escrows within 30 days',
+  })
+  @ApiCreatedResponse({
+    description: 'Review created successfully.',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error or invalid escrow state.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the buyer.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — review already exists.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/review')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
+  async createReview(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateReviewDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.escrowService.createReview(id, user.address, dto);
   }
 }

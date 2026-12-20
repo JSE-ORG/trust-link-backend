@@ -36,4 +36,16 @@ export class PublicVendorProfileDto {
     example: true,
   })
   verified!: boolean;
+
+  @ApiProperty({
+    description: 'Average rating from buyer reviews (0-5).',
+    example: 4.8,
+  })
+  averageRating!: number;
+
+  @ApiProperty({
+    description: 'Total number of reviews.',
+    example: 15,
+  })
+  reviewCount!: number;
 }

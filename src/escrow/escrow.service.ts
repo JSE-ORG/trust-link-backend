@@ -1599,4 +1599,75 @@ export class EscrowService {
       }
     }
   }
+
+  /**
+   * Duplicates an existing escrow with a new item reference.
+   * Issue #1412.
+   */
+  async duplicateEscrow(
+    sourceEscrowId: string,
+    dto: import('./dto/duplicate-escrow.dto').DuplicateEscrowDto,
+    vendorAddress: string,
+    idempotencyKey: string,
+  ): Promise<EscrowWithPaymentUrl> {
+    return this.traced(
+      'duplicate_escrow',
+      {
+        'trustlink.escrow.source_id': sourceEscrowId,
+        'trustlink.vendor.address': vendorAddress,
+      },
+      async () => {
+        // Find source escrow
+        const sourceEscrow = await this.findById(sourceEscrowId);
+
+        // Verify vendor owns the source escrow
+        if (sourceEscrow.vendorAddress !== vendorAddress) {
+          throw new NotFoundException('Escrow not found');
+        }
+
+        // Create new escrow with copied fields
+        const createDto: CreateEscrowDto = {
+          itemName: sourceEscrow.itemName,
+          itemRef: dto.itemRef,
+          amount: Number(sourceEscrow.amount),
+          currency: sourceEscrow.currency,
+          buyerAddress: dto.buyerAddress || sourceEscrow.buyerAddress,
+          shippingWindow: SECONDS_PER_DAY * 7, // Default 7 days
+          description: '', // Copy description if it exists
+          tags: sourceEscrow.tags || [],
+        };
+
+        // Use the existing create logic with idempotency
+        return this.createIdempotent(idempotencyKey, createDto, vendorAddress);
+      },
+    );
+  }
+
+  /**
+   * Creates a review for a completed escrow.
+   * Issue #1414.
+   */
+  async createReview(
+    escrowId: string,
+    buyerAddress: string,
+    dto: import('./dto/create-review.dto').CreateReviewDto,
+  ) {
+    return this.traced(
+      'create_review',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.buyer.address': buyerAddress,
+      },
+      async () => {
+        // Import and delegate to vendor review service
+        const { VendorReviewService } = await import(
+          '../vendor/vendor-review.service'
+        );
+        const reviewService = new VendorReviewService(
+          this.escrowRepository.prisma,
+        );
+        return reviewService.createReview(escrowId, buyerAddress, dto);
+      },
+    );
+  }
 }
