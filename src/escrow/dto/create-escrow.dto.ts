@@ -9,9 +9,11 @@ import {
   Validate,
   ValidatorConstraint,
   type ValidatorConstraintInterface,
+  IsOptional,
+  ValidateIf,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsStellarAddress } from '../../common/validators/stellar-address.validator';
 import { supportedCurrencies } from '../../config/supported-currencies';
 
@@ -48,24 +50,35 @@ export const ESCROW_AMOUNT_DECIMAL_PLACES = 8;
 export const ESCROW_AMOUNT_MAX = 9_999_999_999;
 
 /**
- * Request body for creating a new escrow. The vendor supplies the item
- * details, amount, currency and the buyer's Stellar address. A new
- * escrow record is created in the CREATED state. A payment URL is returned
- * so the buyer can complete the Stellar transaction. The escrow transitions
- * to FUNDED state when the buyer funds it on-chain.
+ * Request body for creating a new escrow. The vendor supplies either:
+ * - catalogueItemId to use pre-configured item details, or
+ * - itemName, amount, and currency directly.
+ * itemRef is always required. A new escrow record is created in the CREATED state.
+ * A payment URL is returned so the buyer can complete the Stellar transaction.
+ * The escrow transitions to FUNDED state when the buyer funds it on-chain.
  */
 export class CreateEscrowDto {
-  @ApiProperty({
-    description: 'Human-readable name of the item being escrowed.',
+  @ApiPropertyOptional({
+    description: 'ID of a catalogue item to create escrow from. If provided, itemName, amount and currency are taken from the catalogue item.',
+    example: 'clm1234567890abcdefg',
+  })
+  @IsOptional()
+  @IsString()
+  catalogueItemId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Human-readable name of the item being escrowed. Required if catalogueItemId is not provided.',
     minLength: 3,
     maxLength: 100,
     example: 'Sony A7 IV Mirrorless Camera',
   })
+  @IsOptional()
+  @ValidateIf((o) => !o.catalogueItemId)
   @IsString()
   @MinLength(3, { message: 'Item name must be at least 3 characters long' })
   @MaxLength(100, { message: 'Item name must not exceed 100 characters' })
   @Transform(({ value }: { value: string }) => value?.trim())
-  itemName!: string;
+  itemName?: string;
 
   @ApiProperty({
     description: 'Vendor-side reference or SKU that identifies the item.',
@@ -81,27 +94,31 @@ export class CreateEscrowDto {
   )
   itemRef!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      'Escrow amount in the given currency. Must be positive, with at most 8 decimal places.',
+      'Escrow amount in the given currency. Must be positive, with at most 8 decimal places. Required if catalogueItemId is not provided.',
     maximum: ESCROW_AMOUNT_MAX,
     example: 2499.99,
   })
+  @IsOptional()
+  @ValidateIf((o) => !o.catalogueItemId)
   @IsNumber()
   @IsPositive()
   @MaxDecimalPlaces(ESCROW_AMOUNT_DECIMAL_PLACES)
   @Max(ESCROW_AMOUNT_MAX, {
     message: `amount must not exceed ${ESCROW_AMOUNT_MAX}`,
   })
-  amount!: number;
+  amount?: number;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      'Asset code for the escrow amount. Uppercase letters and digits only.',
+      'Asset code for the escrow amount. Uppercase letters and digits only. Required if catalogueItemId is not provided.',
     minLength: 3,
     maxLength: 12,
     example: 'USDC',
   })
+  @IsOptional()
+  @ValidateIf((o) => !o.catalogueItemId)
   @IsString()
   @MinLength(3, { message: 'Currency must be at least 3 characters long' })
   @MaxLength(12, { message: 'Currency must not exceed 12 characters' })
@@ -110,7 +127,7 @@ export class CreateEscrowDto {
   })
   @Validate(SupportedCurrencyConstraint)
   @Transform(({ value }: { value: string }) => value?.toUpperCase().trim())
-  currency!: string;
+  currency?: string;
 
   @ApiProperty({
     description: 'Stellar public key of the buyer funding the escrow.',

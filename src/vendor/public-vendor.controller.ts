@@ -7,9 +7,11 @@ import {
   Optional,
   NotFoundException,
   Param,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { isValidStellarPublicKey } from '../stellar/key-validation';
+import { ETagInterceptor } from '../common/interceptors/etag.interceptor';
 import { EscrowRepository } from '../escrow/escrow.repository';
 import { VendorProfileRepository } from './vendor-profile.repository';
 import { VendorAccountDetailsRepository } from './vendor-account-details.repository';
@@ -48,6 +50,7 @@ export class PublicVendorController {
   @ApiResponse({ status: 404, description: 'Vendor not found.' })
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Get(':address')
+  @UseInterceptors(ETagInterceptor)
   async getPublicProfile(
     @Param('address') address: string,
   ): Promise<PublicVendorProfileDto> {

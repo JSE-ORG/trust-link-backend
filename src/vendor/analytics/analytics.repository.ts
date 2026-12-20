@@ -207,4 +207,62 @@ export class AnalyticsRepository {
 
     return trackingSettings?.notificationChannels ?? null;
   }
+
+  /**
+   * Retrieves funnel data showing count of escrows at each lifecycle stage.
+   * Uses createdAt, fundedAt, shippedAt, deliveredAt, completedAt for the funnel calculation.
+   */
+  async getFunnelCounts(
+    vendorAddress: string,
+    createdAtRange?: { gte?: Date; lte?: Date; lt?: Date },
+  ): Promise<{
+    created: number;
+    funded: number;
+    shipped: number;
+    delivered: number;
+    completed: number;
+    cancelled: number;
+    disputed: number;
+  }> {
+    const whereClause: Prisma.EscrowWhereInput = {
+      vendorAddress,
+      ...(createdAtRange ? { createdAt: createdAtRange } : {}),
+    };
+
+    const [created, funded, shipped, delivered, completed, cancelled, disputed] =
+      await Promise.all([
+        this.prisma.escrow.count({ where: whereClause }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, fundedAt: { not: null } },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, shippedAt: { not: null } },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, deliveredAt: { not: null } },
+        }),
+        this.prisma.escrow.count({
+          where: {
+            ...whereClause,
+            state: { in: ['COMPLETED', 'RELEASED'] },
+          },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, state: 'CANCELLED' },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, state: 'DISPUTED' },
+        }),
+      ]);
+
+    return {
+      created,
+      funded,
+      shipped,
+      delivered,
+      completed,
+      cancelled,
+      disputed,
+    };
+  }
 }

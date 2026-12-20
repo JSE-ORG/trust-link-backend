@@ -30,6 +30,7 @@ import { S3PresignService } from '../common/services/s3-presign.service';
 import { EscrowRepository } from './escrow.repository';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
+import { CatalogueRepository } from '../vendor/catalogue.repository';
 import { DisputeRepository } from '../dispute/dispute.repository';
 import {
   encryptContact,
@@ -138,6 +139,8 @@ export class EscrowService {
     // #1377 — stored carrier checkpoints for the tracking history endpoint.
     @Optional()
     private readonly trackingEvents?: TrackingEventRepository,
+    @Optional()
+    private readonly catalogueRepository?: CatalogueRepository,
   ) {}
 
   /**
@@ -318,7 +321,36 @@ export class EscrowService {
     dto: CreateEscrowDto,
     vendorAddress: string,
   ): Promise<EscrowWithPaymentUrl> {
-    if (dto.amount <= 0) {
+    // Handle catalogue item if provided
+    let itemName = dto.itemName;
+    let amount = dto.amount;
+    let currency = dto.currency;
+
+    if (dto.catalogueItemId) {
+      const catalogueItem = await this.catalogueRepository?.findByIdPublic(
+        dto.catalogueItemId,
+      );
+      if (!catalogueItem) {
+        throw new BadRequestException(`Catalogue item ${dto.catalogueItemId} not found`);
+      }
+      if (catalogueItem.vendorAddress !== vendorAddress) {
+        throw new BadRequestException('Catalogue item does not belong to this vendor');
+      }
+      if (!catalogueItem.active) {
+        throw new BadRequestException('Catalogue item is not active');
+      }
+      itemName = catalogueItem.name;
+      amount = parseFloat(catalogueItem.price.toString());
+      currency = catalogueItem.currency;
+    }
+
+    if (!itemName || !amount || !currency) {
+      throw new BadRequestException(
+        'Either catalogueItemId or itemName, amount, and currency must be provided',
+      );
+    }
+
+    if (amount <= 0) {
       throw new BadRequestException('Amount must be positive');
     }
 
@@ -348,7 +380,15 @@ export class EscrowService {
       );
     }
 
-    const escrow = await this.escrowRepository.create(dto, vendorAddress);
+    // Create modified DTO with resolved values
+    const resolvedDto = {
+      ...dto,
+      itemName,
+      amount,
+      currency,
+    };
+
+    const escrow = await this.escrowRepository.create(resolvedDto, vendorAddress);
     return {
       ...escrow,
       paymentUrl: this.buildPaymentUrl(escrow.id),

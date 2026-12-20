@@ -9,6 +9,8 @@ import {
   AnalyticsStatsResponse,
   TransactionStatsDto,
   ChannelMetricsDto,
+  SalesFunnelDto,
+  FunnelStepDto,
 } from './analytics-stats.dto';
 
 /**
@@ -315,7 +317,7 @@ export class AnalyticsService {
               : {}),
           }
         : undefined;
-    const [groups, speedStats, notificationChannels, volumeByCurrency] =
+    const [groups, speedStats, notificationChannels, volumeByCurrency, funnelCounts] =
       await Promise.all([
         // One row per state, with the count and the exact `numeric` sum for that
         // state. Uses the composite index on (vendorAddress, state).
@@ -326,6 +328,7 @@ export class AnalyticsService {
         ),
         this.repository.findNotificationChannels(vendorAddress),
         this.repository.getVolumeByCurrency(vendorAddress, createdAtRange),
+        this.repository.getFunnelCounts(vendorAddress, createdAtRange),
       ]);
 
     // Active states: CREATED, FUNDED, SHIPPED, DELIVERED
@@ -414,13 +417,75 @@ export class AnalyticsService {
       },
     };
 
+    // Build funnel with conversion rates
+    const funnel = this.buildFunnel(funnelCounts);
+
     const response: AnalyticsStatsResponse = {
       stats,
+      funnel,
       channels,
       lastUpdated: new Date().toISOString(),
     };
     await this.cache?.set(cacheKey, response, this.cacheTtlSeconds);
     return response;
+  }
+
+  private buildFunnel(funnelCounts: {
+    created: number;
+    funded: number;
+    shipped: number;
+    delivered: number;
+    completed: number;
+    cancelled: number;
+    disputed: number;
+  }): SalesFunnelDto {
+    const calculateRate = (from: number, to: number): number | null => {
+      if (from === 0) return null;
+      return (to / from) * 100;
+    };
+
+    return {
+      created: {
+        count: funnelCounts.created,
+        conversionRate: calculateRate(
+          funnelCounts.created,
+          funnelCounts.funded,
+        ),
+      },
+      funded: {
+        count: funnelCounts.funded,
+        conversionRate: calculateRate(
+          funnelCounts.funded,
+          funnelCounts.shipped,
+        ),
+      },
+      shipped: {
+        count: funnelCounts.shipped,
+        conversionRate: calculateRate(
+          funnelCounts.shipped,
+          funnelCounts.delivered,
+        ),
+      },
+      delivered: {
+        count: funnelCounts.delivered,
+        conversionRate: calculateRate(
+          funnelCounts.delivered,
+          funnelCounts.completed,
+        ),
+      },
+      completed: {
+        count: funnelCounts.completed,
+        conversionRate: null,
+      },
+      cancelled: {
+        count: funnelCounts.cancelled,
+        conversionRate: null,
+      },
+      disputed: {
+        count: funnelCounts.disputed,
+        conversionRate: null,
+      },
+    };
   }
 
   private addCalendarDays(dateKey: string, days: number): string {
