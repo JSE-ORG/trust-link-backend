@@ -115,6 +115,14 @@ model EscrowEvent {
   toState   String
   createdAt DateTime @default(now())
 
+  /// Who caused the transition: BUYER, VENDOR, ADMIN, SYSTEM or CHAIN.
+  /// Stored as text rather than a Postgres enum, matching Dispute.openedByRole.
+  /// Null on rows written before the actor was recorded (#1460).
+  actorType String?
+  /// Address of the actor when it is a party to the escrow (buyer/vendor/admin
+  /// wallet). Null for SYSTEM and CHAIN actors, and on legacy rows.
+  actorAddress String?
+
   escrow Escrow @relation(fields: [escrowId], references: [id], onDelete: Cascade)
 
   @@index([escrowId])

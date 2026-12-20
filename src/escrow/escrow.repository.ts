@@ -20,6 +20,7 @@ import {
 } from './escrow.constants';
 import {
   AutoReleaseEligibleResult,
+  EscrowActor,
   EscrowListFilter,
   EscrowWithDispute,
   EventsResult,
@@ -147,18 +148,44 @@ export class EscrowRepository {
     await this.invalidate(id);
   }
 
+  /**
+   * Appends a row to the EscrowEvent audit table, recording who caused the
+   * transition (#1460). `actor` is optional so legacy call sites keep working,
+   * but every transition path passes one.
+   */
+  private async writeEvent(
+    escrowId: string,
+    fromState: string | null,
+    toState: string,
+    actor?: EscrowActor,
+  ): Promise<void> {
+    await this.prisma.escrowEvent.create({
+      data: {
+        escrowId,
+        fromState,
+        toState,
+        actorType: actor?.type ?? null,
+        actorAddress: actor?.address ?? null,
+      },
+    });
+  }
+
   /** Persists a new escrow record with the given DTO fields and vendor address. */
-  create(dto: CreateEscrowDto, vendorAddress: string): Promise<EscrowRecord> {
-    return this.prisma.escrow
-      .create({
-        data: {
-          id: randomUUID(),
-          ...dto,
-          vendorAddress,
-          state: 'CREATED',
-        },
-      })
-      .then(toEscrowRecord);
+  async create(
+    dto: CreateEscrowDto,
+    vendorAddress: string,
+    actor?: EscrowActor,
+  ): Promise<EscrowRecord> {
+    const created = await this.prisma.escrow.create({
+      data: {
+        id: randomUUID(),
+        ...dto,
+        vendorAddress,
+        state: 'CREATED',
+      },
+    });
+    await this.writeEvent(created.id, null, 'CREATED', actor);
+    return toEscrowRecord(created);
   }
 
   /**
@@ -259,7 +286,11 @@ export class EscrowRepository {
   }
 
   /** Updates the escrow state and invalidates its cache entry. */
-  async updateState(id: string, state: EscrowState): Promise<EscrowRecord> {
+  async updateState(
+    id: string,
+    state: EscrowState,
+    actor?: EscrowActor,
+  ): Promise<EscrowRecord> {
     const existing = await this.findById(id);
     const data: Prisma.EscrowUpdateInput = { state };
     if (state === 'FUNDED' && !existing?.fundedAt) {
@@ -273,6 +304,7 @@ export class EscrowRepository {
       where: { id },
       data,
     });
+    await this.writeEvent(id, existing?.state ?? null, state, actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -372,11 +404,14 @@ export class EscrowRepository {
     id: string,
     trackingId: string,
     carrier: string | null = null,
+    actor?: EscrowActor,
   ): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
       data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date() },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'SHIPPED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -484,7 +519,10 @@ export class EscrowRepository {
   }
 
   /** Transitions the escrow to COMPLETED and invalidates the cache. */
-  async markCompleted(id: string): Promise<EscrowRecord> {
+  async markCompleted(
+    id: string,
+    actor?: EscrowActor,
+  ): Promise<EscrowRecord> {
     const existing = await this.findById(id);
     const data: Prisma.EscrowUpdateInput = { state: 'COMPLETED' };
     if (!existing?.completedAt) {
@@ -494,16 +532,19 @@ export class EscrowRepository {
       where: { id },
       data,
     });
+    await this.writeEvent(id, existing?.state ?? null, 'COMPLETED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
 
   /** Transitions the escrow to REFUNDED and invalidates the cache. */
-  async markRefunded(id: string): Promise<EscrowRecord> {
+  async markRefunded(id: string, actor?: EscrowActor): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
       data: { state: 'REFUNDED' },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'REFUNDED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -515,7 +556,9 @@ export class EscrowRepository {
   async markDelivered(
     id: string,
     deliveredAt = new Date(),
+    actor?: EscrowActor,
   ): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
       data: {
@@ -524,6 +567,7 @@ export class EscrowRepository {
         deliveryRecordedAt: deliveredAt,
       },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'DELIVERED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -561,7 +605,8 @@ export class EscrowRepository {
    * Transitions the escrow to CANCELLED, records the cancellation timestamp,
    * and invalidates the cache.
    */
-  async markCancelled(id: string): Promise<EscrowRecord> {
+  async markCancelled(id: string, actor?: EscrowActor): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
       data: {
@@ -569,6 +614,7 @@ export class EscrowRepository {
         cancelledAt: new Date(),
       },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'CANCELLED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -756,11 +802,17 @@ export class EscrowRepository {
    * Finalises an auto-release by transitioning to RELEASED and recording
    * the on-chain transaction hash, then invalidates the cache.
    */
-  async markAutoReleased(id: string, txHash: string): Promise<EscrowRecord> {
+  async markAutoReleased(
+    id: string,
+    txHash: string,
+    actor?: EscrowActor,
+  ): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
       data: { state: 'RELEASED', autoReleaseTxHash: txHash },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'RELEASED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -818,6 +870,8 @@ export class EscrowRepository {
       occurredAt: e.createdAt,
       fromState: e.fromState,
       toState: e.toState,
+      actorType: e.actorType,
+      actorAddress: e.actorAddress,
     }));
   }
 
