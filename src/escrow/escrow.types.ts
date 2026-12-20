@@ -27,18 +27,45 @@ export interface VendorEscrowsResult {
 export type AutoReleaseEligibleResult = EscrowRecord[];
 
 /**
+ * Who caused an escrow state transition (#1460).
+ *
+ * - `BUYER` / `VENDOR` / `ADMIN`: a signed-in party, identified by wallet.
+ * - `SYSTEM`: a backend worker (auto-release, tracking poll, cleanup).
+ * - `CHAIN`: an on-chain event observed by the Soroban/Horizon pollers.
+ */
+export type EscrowActorType =
+  | 'BUYER'
+  | 'VENDOR'
+  | 'ADMIN'
+  | 'SYSTEM'
+  | 'CHAIN';
+
+/**
+ * The actor recorded on an {@link EscrowEvent}. `address` is the acting
+ * wallet when there is one and `null` for SYSTEM and CHAIN actors.
+ */
+export interface EscrowActor {
+  type: EscrowActorType;
+  address?: string | null;
+}
+
+/**
  * A single lifecycle event for an escrow.
  *
  * - `event`: the lifecycle state name (e.g. `CREATED`, `SHIPPED`).
  * - `occurredAt`: when the transition was recorded.
  * - `fromState`: the state before the transition (null for the initial event).
  * - `toState`: the state after the transition.
+ * - `actorType`: who caused the transition (null on legacy rows).
+ * - `actorAddress`: the acting wallet, or null for SYSTEM/CHAIN actors.
  */
 export interface EscrowEventEntry {
   event: string;
   occurredAt: Date;
   fromState: string | null;
   toState: string;
+  actorType: string | null;
+  actorAddress: string | null;
 }
 
 /**
