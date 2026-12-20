@@ -338,6 +338,16 @@ export class EscrowService {
 
     await this.ensureVendorProfile(vendorAddress);
 
+    // Check if vendor is in away mode
+    const vendorProfile = await this.vendorProfileRepository?.findById(
+      vendorAddress,
+    );
+    if (vendorProfile?.awayUntil && vendorProfile.awayUntil > new Date()) {
+      throw new ConflictException(
+        vendorProfile.awayMessage || 'Vendor is currently away and not accepting new orders',
+      );
+    }
+
     const escrow = await this.escrowRepository.create(dto, vendorAddress);
     return {
       ...escrow,

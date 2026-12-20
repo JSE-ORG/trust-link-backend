@@ -76,6 +76,8 @@ export class PublicVendorController {
       completedEscrows: stats.completedEscrows,
       disputeRate: stats.disputeRate,
       verified: accountDetails?.verificationStatus === 'VERIFIED',
+      awayUntil: vendor.awayUntil,
+      awayMessage: vendor.awayMessage,
     };
     await this.cache?.set(cacheKey, result, PUBLIC_VENDOR_CACHE_TTL_SECONDS);
     return result;
