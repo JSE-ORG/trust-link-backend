@@ -24,6 +24,7 @@ import {
   ApiOkResponse,
   ApiCreatedResponse,
 } from '@nestjs/swagger';
+import type { Response as ExpressResponse } from 'express';
 import { isUUID } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -45,6 +46,7 @@ import { EscrowWithPaymentUrlResponseDto } from './dto/escrow-with-payment-url-r
 import { EvidenceUploadResponseDto } from './dto/evidence-upload.dto';
 import { EvidenceUploadQueryDto } from './dto/evidence-upload-query.dto';
 import { TrackingResponseDto } from './dto/tracking-response.dto';
+import { TrackingHistoryResponseDto } from './dto/tracking-history-response.dto';
 import { BuyerContactUpdateResponseDto } from './dto/buyer-contact-update-response.dto';
 import { EscrowEventEntryDto } from './dto/escrow-event-entry.dto';
 import { DisputeResponseDto } from './dto/dispute-response.dto';
@@ -65,7 +67,11 @@ export class EscrowController {
     private readonly auditLog: AuditLogService,
   ) {}
 
-  private async recordAdminEscrowAction(action: string, escrowId: string, user: AuthUser): Promise<void> {
+  private async recordAdminEscrowAction(
+    action: string,
+    escrowId: string,
+    user: AuthUser,
+  ): Promise<void> {
     if (user.role !== 'admin') return;
     await this.auditLog.append({
       action,
@@ -310,6 +316,38 @@ export class EscrowController {
     return this.escrowService.getTracking(id);
   }
 
+  /**
+   * #1377 — Returns every carrier checkpoint stored for the escrow, oldest
+   * first. Same access rules as `GET /escrow/:id/tracking`, but read from the
+   * database, so it still answers while the carrier API is slow or down.
+   *
+   * @param id - UUID of the escrow
+   * @throws NotFoundException if the escrow does not exist or has no tracking id
+   */
+  @ApiOperation({
+    summary: 'Get the stored carrier checkpoint history for an escrow',
+  })
+  @ApiOkResponse({
+    description: 'Stored checkpoints, oldest first.',
+    type: TrackingHistoryResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found or not yet shipped.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @Get(':id/tracking/history')
+  async getTrackingHistory(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TrackingHistoryResponseDto> {
+    return this.escrowService.getTrackingHistory(id);
+  }
+
   // ── Issue #28 ─────────────────────────────────────────────────────────────
   // No JwtGuard: the buyer is not authenticated via SEP-10 at payment time.
   // The endpoint is intentionally unauthenticated — the escrow ID in the URL
@@ -433,11 +471,11 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
-  shipEscrow(
+  async shipEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateShipmentDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['handleShipment']> {
     const result = await this.escrowService.handleShipment(
       id,
       user.address,
@@ -509,10 +547,10 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
-  cancelEscrow(
+  async cancelEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelEscrow']> {
     const result = await this.escrowService.cancelEscrow(
       id,
       user.address,
@@ -584,10 +622,10 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
-  cancelPendingEscrow(
+  async cancelPendingEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelPendingEscrow']> {
     const result = await this.escrowService.cancelPendingEscrow(
       id,
       user.address,
@@ -778,8 +816,12 @@ export class EscrowController {
     @Body() dto: UpdateTagsDto,
     @CurrentUser() user: AuthUser,
   ): Promise<EscrowResponseDto> {
-    const updated = await this.escrowService.updateTags(id, user.address, dto.tags);
-    return new EscrowResponseDto(updated);
+    const updated = await this.escrowService.updateTags(
+      id,
+      user.address,
+      dto.tags,
+    );
+    return this.escrowService.toPublicEscrow(updated);
   }
 
   /**
@@ -840,13 +882,10 @@ export class EscrowController {
   @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
   async getPaymentQr(
     @Param('id', ParseUUIDPipe) id: string,
+    @Response() res: ExpressResponse,
     @Query('format') format?: 'png' | 'svg',
-    @Response() res?: any,
   ): Promise<void> {
-    const qrBuffer = await this.escrowService.getPaymentQr(
-      id,
-      format ?? 'png',
-    );
+    const qrBuffer = await this.escrowService.getPaymentQr(id, format ?? 'png');
     const contentType = format === 'svg' ? 'image/svg+xml' : 'image/png';
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'private, max-age=300');

@@ -89,9 +89,7 @@ describe('GET /admin/vendors', () => {
   });
 
   it('requires authentication', async () => {
-    await request(app.getHttpServer())
-      .get('/admin/vendors')
-      .expect(401);
+    await request(app.getHttpServer()).get('/admin/vendors').expect(401);
   });
 
   it('forbids non-admin', async () => {

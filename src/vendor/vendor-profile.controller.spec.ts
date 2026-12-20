@@ -70,6 +70,7 @@ const mockPreferencesA: VendorTrackingSettingsRecord = {
   delayThresholdHours: 24,
   deliveryConfirmation: true,
   trackingHistoryRetentionDays: 30,
+  webhookEvents: [],
   createdAt: new Date('2026-07-29T10:00:00.000Z'),
   updatedAt: new Date('2026-07-29T10:00:00.000Z'),
 };
@@ -98,6 +99,7 @@ const mockPreferencesB: VendorTrackingSettingsRecord = {
   delayThresholdHours: 48,
   deliveryConfirmation: false,
   trackingHistoryRetentionDays: 60,
+  webhookEvents: [],
   createdAt: new Date('2026-07-29T10:00:00.000Z'),
   updatedAt: new Date('2026-07-29T10:00:00.000Z'),
 };

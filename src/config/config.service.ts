@@ -56,6 +56,7 @@ export interface Config {
   SENDGRID_TEMPLATE_DISPUTE_RESPONSE?: string;
   /** New message in a dispute thread (#1395). */
   SENDGRID_TEMPLATE_DISPUTE_MESSAGE?: string;
+  SENDGRID_TEMPLATE_STALLED?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
@@ -183,6 +184,10 @@ export class ConfigService {
       ),
       SENDGRID_TEMPLATE_DISPUTE_MESSAGE: this.nestConfigService.get(
         'SENDGRID_TEMPLATE_DISPUTE_MESSAGE',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_STALLED: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_STALLED',
         { infer: true },
       ),
       TWILIO_ACCOUNT_SID: this.nestConfigService.get('TWILIO_ACCOUNT_SID', {

@@ -1,4 +1,13 @@
-import { ConflictException, Controller, Get, NotFoundException, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  ConflictException,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -32,7 +41,10 @@ export class AdminNotificationsController {
   @ApiOperation({ summary: 'Retry a failed notification' })
   @ApiResponse({ status: 202, description: 'Notification queued for retry.' })
   @ApiResponse({ status: 404, description: 'Notification not found.' })
-  @ApiResponse({ status: 409, description: 'Only failed notifications can be retried.' })
+  @ApiResponse({
+    status: 409,
+    description: 'Only failed notifications can be retried.',
+  })
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
   @Post('notifications/:id/retry')

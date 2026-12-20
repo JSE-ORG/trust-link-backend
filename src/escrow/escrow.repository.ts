@@ -241,7 +241,9 @@ export class EscrowRepository {
    */
   async getBuyerSummary(
     buyerAddress: string,
-  ): Promise<Array<{ state: string; currency: string; count: number; total: number }>> {
+  ): Promise<
+    Array<{ state: string; currency: string; count: number; total: number }>
+  > {
     const rows = await this.prisma.escrow.groupBy({
       by: ['state', 'currency'],
       where: { buyerAddress },
@@ -397,6 +399,37 @@ export class EscrowRepository {
    * notified, or clears it to null when the shipment leaves those states
    * (issue #1292).
    */
+  /**
+   * Claims the STALLED alert for one carrier checkpoint (#1378).
+   *
+   * Sets `stallNotifiedCheckpointAt` to `checkpointAt` only if the escrow is
+   * still SHIPPED and no alert was sent for that checkpoint yet, and returns
+   * whether this call made the change. A conditional update rather than a read
+   * then write, so a poll cycle and an admin refresh running together cannot
+   * both send the alert. A later checkpoint no longer matches the stored
+   * value, which re-arms the alert.
+   */
+  async claimStallNotification(
+    id: string,
+    checkpointAt: Date,
+  ): Promise<boolean> {
+    const result = await this.prisma.escrow.updateMany({
+      where: {
+        id,
+        state: 'SHIPPED',
+        OR: [
+          { stallNotifiedCheckpointAt: null },
+          { stallNotifiedCheckpointAt: { not: checkpointAt } },
+        ],
+      },
+      data: { stallNotifiedCheckpointAt: checkpointAt },
+    });
+    if (result.count > 0) {
+      await this.invalidate(id);
+    }
+    return result.count > 0;
+  }
+
   async updateLastNotifiedTrackingStatus(
     id: string,
     status: string | null,

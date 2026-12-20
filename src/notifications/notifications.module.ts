@@ -54,7 +54,12 @@ export function createTwilioClient(
 }
 
 @Module({
-  imports: [PrismaModule, ConfigModule, forwardRef(() => VendorModule), VendorWebhookModule],
+  imports: [
+    PrismaModule,
+    ConfigModule,
+    forwardRef(() => VendorModule),
+    VendorWebhookModule,
+  ],
   providers: [
     NotificationsService,
     // Issue #845: both the dispatch paths and the retry workers write

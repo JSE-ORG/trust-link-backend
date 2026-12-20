@@ -8,6 +8,7 @@ export const VENDOR_WEBHOOK_EVENTS = [
   'CANCELLED',
   'DELAYED',
   'EXCEPTION',
+  'STALLED',
 ] as const;
 
 export type VendorWebhookEvent = (typeof VENDOR_WEBHOOK_EVENTS)[number];
