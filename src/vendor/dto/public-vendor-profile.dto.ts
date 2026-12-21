@@ -48,4 +48,13 @@ export class PublicVendorProfileDto {
     example: 15,
   })
   reviewCount!: number;
+
+  @ApiProperty({
+    description:
+      'Median hours from escrow funding to shipment over the last 90 days. Null when the vendor has fewer than 5 measurable shipments in that window (#1427).',
+    example: 36.5,
+    nullable: true,
+    type: Number,
+  })
+  medianShipHours!: number | null;
 }

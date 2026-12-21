@@ -929,4 +929,51 @@ export class EscrowRepository {
     const disputeRate = total > 0 ? (disputed / total) * 100 : 0;
     return { completedEscrows: completed, disputeRate };
   }
+
+  /**
+   * Median hours from funding to shipment for the vendor's shipments in the
+   * last `windowDays` days, computed in SQL (#1427).
+   *
+   * A shipment is measurable when it has both `fundedAt` and `shippedAt`. The
+   * window is applied to `shippedAt`. Returns null when there are fewer than
+   * `minShipments` measurable shipments, so one fast shipment cannot be
+   * presented as the vendor's typical speed.
+   */
+  async getMedianShipHours(
+    vendorAddress: string,
+    now: Date = new Date(),
+    windowDays: number = 90,
+    minShipments: number = 5,
+  ): Promise<number | null> {
+    const since = new Date(now.getTime() - windowDays * 86_400_000);
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        shipmentCount: number | bigint;
+        medianHours: number | string | null;
+      }>
+    >`
+      SELECT
+        COUNT(*) AS "shipmentCount",
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY s."hours") AS "medianHours"
+      FROM (
+        SELECT EXTRACT(EPOCH FROM ("shippedAt" - "fundedAt")) / 3600.0 AS "hours"
+        FROM "Escrow"
+        WHERE "vendorAddress" = ${vendorAddress}
+          AND "fundedAt" IS NOT NULL
+          AND "shippedAt" IS NOT NULL
+          AND "shippedAt" >= "fundedAt"
+          AND "shippedAt" >= ${since}
+      ) s
+    `;
+
+    const row = rows[0];
+    if (
+      !row ||
+      Number(row.shipmentCount) < minShipments ||
+      row.medianHours === null
+    ) {
+      return null;
+    }
+    return Number(row.medianHours);
+  }
 }

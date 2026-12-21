@@ -64,9 +64,10 @@ export class PublicVendorController {
       throw new NotFoundException(`Vendor with address ${address} not found`);
     }
 
-    const [stats, accountDetails] = await Promise.all([
+    const [stats, accountDetails, medianShipHours] = await Promise.all([
       this.escrowRepository.getVendorPublicStats(address),
       this.accountDetailsRepository.findByVendorAddress(address),
+      this.escrowRepository.getMedianShipHours(address),
     ]);
 
     // Get review statistics - lazy import to avoid circular dependency
@@ -86,6 +87,7 @@ export class PublicVendorController {
       verified: accountDetails?.verificationStatus === 'VERIFIED',
       averageRating,
       reviewCount,
+      medianShipHours,
     };
     await this.cache?.set(cacheKey, result, PUBLIC_VENDOR_CACHE_TTL_SECONDS);
     return result;
