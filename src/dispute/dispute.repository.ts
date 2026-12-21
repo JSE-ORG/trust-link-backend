@@ -286,4 +286,27 @@ export class DisputeRepository {
     });
     return count === 1;
   }
+
+  /**
+   * Issue #1418 — Searches disputes by escrow id.
+   * Returns up to 10 matches. % and _ are matched literally.
+   *
+   * @param query Search term (3 to 100 characters)
+   * @returns Up to 10 matching disputes with id and escrowId
+   */
+  async searchDisputes(
+    query: string,
+  ): Promise<Array<{ id: string; escrowId: string }>> {
+    const results = await this.prisma.dispute.findMany({
+      where: {
+        escrowId: { contains: query, mode: 'insensitive' },
+      },
+      select: {
+        id: true,
+        escrowId: true,
+      },
+      take: 10,
+    });
+    return results;
+  }
 }

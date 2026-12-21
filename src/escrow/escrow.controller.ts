@@ -217,8 +217,10 @@ export class EscrowController {
   /**
    * Returns the public projection of an escrow by ID.
    * Sensitive fields (addresses, contact info) are excluded.
+   * With ?include=vendor, embeds the vendor's public profile.
    *
    * @param id - UUID of the escrow to retrieve
+   * @param include - Optional comma-separated list of relations to include (vendor)
    * @returns Public escrow data without internal identifiers
    * @throws NotFoundException if escrow does not exist
    */
@@ -246,8 +248,9 @@ export class EscrowController {
   @UseInterceptors(ETagInterceptor)
   getEscrow(
     @Param('id', ParseUUIDPipe) id: string,
+    @Query('include') include?: string,
   ): ReturnType<EscrowService['getPublicEscrow']> {
-    return this.escrowService.getPublicEscrow(id);
+    return this.escrowService.getPublicEscrow(id, include);
   }
 
   /**

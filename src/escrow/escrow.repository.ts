@@ -994,6 +994,35 @@ export class EscrowRepository {
     }));
   }
 
+  /**
+   * Issue #1418 — Searches escrows by id, tracking id or item ref.
+   * Returns up to 10 matches. % and _ are matched literally.
+   *
+   * @param query Search term (3 to 100 characters)
+   * @returns Up to 10 matching escrows with id, itemRef and itemName
+   */
+  async searchEscrows(
+    query: string,
+  ): Promise<Array<{ id: string; itemRef: string; itemName: string }>> {
+    const escaped = query.replace(/[%_]/g, '\\$&');
+    const results = await this.prisma.escrow.findMany({
+      where: {
+        OR: [
+          { id: { contains: query, mode: 'insensitive' } },
+          { trackingId: { contains: escaped, mode: 'insensitive' } },
+          { itemRef: { contains: escaped, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        itemRef: true,
+        itemName: true,
+      },
+      take: 10,
+    });
+    return results;
+  }
+
   // ── Issue #28 ─────────────────────────────────────────────────────────────
 
   /**

@@ -4,11 +4,11 @@ import { EscrowModule } from '../escrow/escrow.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { StellarModule } from '../stellar/stellar.module';
 import { VendorModule } from '../vendor/vendor.module';
-import { VendorWebhooksModule } from '../vendor-webhooks/vendor-webhook.module';
+import { RedisModule } from '../redis/redis.module';
 import { AutoReleaseWorker } from './auto-release.worker';
 import { TrackingPollWorker } from './tracking-poll.worker';
 import { TrackingHistoryRetentionService } from './tracking-history-retention.service';
-import { UnfundedEscrowExpirationWorker } from './unfunded-escrow-expiration.worker';
+import { WorkerStatusService } from './worker-status.service';
 
 @Module({
   imports: [
@@ -17,14 +17,14 @@ import { UnfundedEscrowExpirationWorker } from './unfunded-escrow-expiration.wor
     StellarModule,
     NotificationsModule,
     VendorModule,
-    VendorWebhooksModule,
+    RedisModule,
   ],
   providers: [
     AutoReleaseWorker,
     TrackingPollWorker,
     TrackingHistoryRetentionService,
-    UnfundedEscrowExpirationWorker,
+    WorkerStatusService,
   ],
-  exports: [AutoReleaseWorker, TrackingPollWorker, UnfundedEscrowExpirationWorker],
+  exports: [AutoReleaseWorker, TrackingPollWorker, WorkerStatusService],
 })
 export class WorkersModule {}

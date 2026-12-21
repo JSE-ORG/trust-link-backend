@@ -31,8 +31,9 @@ import { EscrowRepository } from './escrow.repository';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
 import { sanitizeText } from '../common/sanitization/sanitize-text.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
-import { CatalogueRepository } from '../vendor/catalogue.repository';
+import { VendorAccountDetailsRepository } from '../vendor/vendor-account-details.repository';
 import { DisputeRepository } from '../dispute/dispute.repository';
+import { PrismaService } from '../prisma/prisma.service';
 import {
   encryptContact,
   isContactEncryptionConfigured,
@@ -128,12 +129,15 @@ export class EscrowService {
     private readonly notificationsService: NotificationsService,
     private readonly s3PresignService: S3PresignService,
     private readonly contractService: ContractService,
+    private readonly prisma: PrismaService,
     @Optional()
     private readonly logisticsRegistry?: LogisticsProviderRegistry,
     @Optional()
     private readonly cacheService?: CacheService,
     @Optional()
-    private readonly vendorProfileRepository?: VendorProfileRepository,
+    private readonly vendorProfileRepo?: VendorProfileRepository,
+    @Optional()
+    private readonly vendorAccountDetailsRepo?: VendorAccountDetailsRepository,
     @Optional()
     private readonly disputeRepository?: DisputeRepository,
     @Optional()
@@ -562,21 +566,58 @@ export class EscrowService {
    *
    * @throws NotFoundException if the escrow does not exist.
    */
-  async getPublicEscrow(id: string): Promise<EscrowResponseDto> {
+  async getPublicEscrow(id: string, include?: string): Promise<EscrowResponseDto> {
     return this.traced(
       'get_public',
       {
         'trustlink.escrow.id': id,
       },
-      () => this.getPublicEscrowInternal(id),
+      () => this.getPublicEscrowInternal(id, include),
     );
   }
 
   private async getPublicEscrowInternal(
     id: string,
+    include?: string,
   ): Promise<EscrowResponseDto> {
     const escrow = await this.findById(id);
-    return this.toPublicEscrow(escrow);
+    const dto = this.toPublicEscrow(escrow);
+
+    // Handle ?include=vendor
+    if (include?.split(',').includes('vendor')) {
+      const { VendorReviewService } = await import(
+        '../vendor/vendor-review.service'
+      );
+      const reviewService = new VendorReviewService(this.prisma);
+
+      const [stats, accountDetails, { averageRating, reviewCount }] =
+        await Promise.all([
+          this.repository.getVendorPublicStats(escrow.vendorAddress),
+          this.vendorAccountDetailsRepo?.findByVendorAddress(
+            escrow.vendorAddress,
+          ),
+          reviewService.getVendorAverageRating(escrow.vendorAddress),
+        ]);
+
+      const vendor = await this.vendorProfileRepo.findByAddress(
+        escrow.vendorAddress,
+      );
+
+      if (vendor) {
+        dto.vendor = {
+          businessName: vendor.businessName,
+          description: vendor.description,
+          memberSince: vendor.createdAt,
+          completedEscrows: stats.completedEscrows,
+          disputeRate: stats.disputeRate,
+          verified: accountDetails?.verificationStatus === 'VERIFIED',
+          averageRating,
+          reviewCount,
+        };
+      }
+    }
+
+    return dto;
   }
 
   /**
