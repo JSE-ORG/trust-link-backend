@@ -13,6 +13,9 @@ import { AnalyticsModule } from './analytics/analytics.module';
 import { PublicVendorController } from './public-vendor.controller';
 import { EscrowModule } from '../escrow/escrow.module';
 import { CacheModule } from '../cache/cache.module';
+import { CatalogueController } from './catalogue.controller';
+import { CatalogueRepository } from './catalogue.repository';
+import { CatalogueService } from './catalogue.service';
 
 @Module({
   imports: [
@@ -26,6 +29,7 @@ import { CacheModule } from '../cache/cache.module';
     VendorNotificationsController,
     VendorAccountDetailsController,
     PublicVendorController,
+    CatalogueController,
   ],
   providers: [
     VendorProfileService,
@@ -33,12 +37,16 @@ import { CacheModule } from '../cache/cache.module';
     VendorAccountDetailsService,
     VendorAccountDetailsRepository,
     NotificationRepository,
+    CatalogueService,
+    CatalogueRepository,
     JwtGuard,
   ],
   exports: [
     VendorProfileService,
     VendorProfileRepository,
     VendorAccountDetailsService,
+    CatalogueService,
+    CatalogueRepository,
   ],
 })
 export class VendorModule {}

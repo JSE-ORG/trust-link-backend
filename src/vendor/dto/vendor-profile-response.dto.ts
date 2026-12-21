@@ -42,6 +42,25 @@ export class VendorProfileResponseDto {
   })
   description!: string | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Timestamp until which the vendor is away and cannot accept new orders.',
+    nullable: true,
+    type: String,
+    format: 'date-time',
+    example: '2026-12-25T10:00:00.000Z',
+  })
+  awayUntil!: Date | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Message to show to buyers when the vendor is away.',
+    nullable: true,
+    example:
+      'On holiday until December 25. Orders will be shipped upon return.',
+  })
+  awayMessage!: string | null;
+
   @ApiProperty({
     description: 'ISO-8601 timestamp the vendor profile was created.',
     type: String,

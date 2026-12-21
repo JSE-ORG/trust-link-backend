@@ -14,6 +14,7 @@ import { TrackingEventRepository } from './tracking-event.repository';
 import { EscrowService } from './escrow.service';
 import { BuyerDisputeService } from './buyer-dispute.service';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
+import { CatalogueRepository } from '../vendor/catalogue.repository';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
     EscrowRepository,
     TrackingEventRepository,
     VendorProfileRepository,
+    CatalogueRepository,
     BuyerDisputeService,
     S3PresignService,
     WebhooksService,

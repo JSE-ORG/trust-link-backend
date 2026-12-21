@@ -6,6 +6,7 @@ import {
   MaxLength,
   MinLength,
   NotEquals,
+  IsISO8601,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -64,4 +65,26 @@ export class CreateVendorProfileDto {
   })
   @MaxLength(500, { message: 'Description must not exceed 500 characters' })
   description?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Timestamp until which the vendor is away and cannot accept new orders. ISO 8601 format.',
+    format: 'date-time',
+    example: '2026-12-25T10:00:00Z',
+  })
+  @IsOptional()
+  @IsISO8601()
+  awayUntil?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Message to show to buyers when the vendor is away (max 500 characters).',
+    maxLength: 500,
+    example:
+      'On holiday until December 25. Orders will be shipped upon return.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500, { message: 'Away message must not exceed 500 characters' })
+  awayMessage?: string;
 }

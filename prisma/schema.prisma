@@ -253,6 +253,8 @@ model VendorProfile {
   email        String?
   phone        String?
   description  String?
+  awayUntil    DateTime?
+  awayMessage  String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -260,7 +262,7 @@ model VendorProfile {
   trackingSettings  VendorTrackingSettings?
   escrows           Escrow[]                @relation("VendorEscrows")
   webhookDeliveries VendorWebhookDelivery[]
-  reviews           VendorReview[]
+  catalogueItems   CatalogueItem[]
 }
 
 model VendorAccountDetails {
@@ -335,6 +337,24 @@ model VendorTrackingSettings {
   vendor VendorProfile @relation(fields: [vendorAddress], references: [address], onDelete: Cascade)
 
   @@index([enableTracking])
+}
+
+model CatalogueItem {
+  id               String   @id @default(cuid())
+  vendorAddress    String
+  name             String
+  sku              String
+  price            Decimal  @db.Decimal(18, 8)
+  currency         String
+  description      String?
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  vendor VendorProfile @relation(fields: [vendorAddress], references: [address], onDelete: Cascade)
+
+  @@unique([vendorAddress, sku])
+  @@index([vendorAddress, active])
 }
 
 // Issue #77 - Persistent cursor for the Stellar webhook listener.
