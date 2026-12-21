@@ -347,6 +347,7 @@ describe('GET /vendor/analytics (issue #289)', () => {
         'completionRate',
         'disputedTransactions',
         'disputeRate',
+        'topItems',
         'totalTransactions',
         'totalVolume',
         'volumeByCurrency',
