@@ -72,6 +72,7 @@ model Escrow {
   events                 EscrowEvent[]
   webhookDeliveries      VendorWebhookDelivery[]
   reviews                VendorReview[]
+  trackingEvents         TrackingEvent[]
 
   @@unique([vendorAddress, itemRef])
   @@index([vendorAddress, createdAt])
@@ -453,6 +454,9 @@ model VendorReview {
   // Issue #1415 - Vendor reply fields
   vendorReply      String?   @db.VarChar(500)
   vendorRepliedAt  DateTime?
+  // Issue #1416 - Admin hide review fields
+  hiddenAt         DateTime?
+  hiddenReason     String?   @db.VarChar(500)
 
   escrow  Escrow         @relation(fields: [escrowId], references: [id], onDelete: Cascade)
   vendor  VendorProfile  @relation(fields: [vendorAddress], references: [address], onDelete: Cascade)

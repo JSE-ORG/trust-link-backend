@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { EscrowState } from '../../prisma/prisma.service';
+import { PublicVendorProfileDto } from '../../vendor/dto/public-vendor-profile.dto';
 
 /**
  * Public projection of an escrow record returned by GET /escrow/:id.
@@ -115,4 +116,11 @@ export class EscrowResponseDto {
     example: '2026-05-20T14:32:00.000Z',
   })
   updatedAt!: Date;
+
+  @ApiPropertyOptional({
+    description: 'Vendor public profile (included when ?include=vendor is specified).',
+    type: PublicVendorProfileDto,
+    nullable: true,
+  })
+  vendor?: PublicVendorProfileDto | null;
 }

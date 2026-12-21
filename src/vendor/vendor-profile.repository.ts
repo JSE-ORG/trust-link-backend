@@ -447,4 +447,31 @@ export class VendorProfileRepository {
 
     return counts;
   }
+
+  /**
+   * Issue #1418 — Searches vendors by address or business name.
+   * Returns up to 10 matches. % and _ are matched literally.
+   *
+   * @param query Search term (3 to 100 characters)
+   * @returns Up to 10 matching vendors with address and businessName
+   */
+  async searchVendors(
+    query: string,
+  ): Promise<Array<{ address: string; businessName: string }>> {
+    const escaped = query.replace(/[%_]/g, '\\$&');
+    const results = await this.prisma.vendorProfile.findMany({
+      where: {
+        OR: [
+          { address: { contains: query, mode: 'insensitive' } },
+          { businessName: { contains: escaped, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        address: true,
+        businessName: true,
+      },
+      take: 10,
+    });
+    return results;
+  }
 }
