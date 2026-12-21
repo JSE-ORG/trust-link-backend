@@ -121,6 +121,36 @@ export class EscrowResponseDto {
   })
   completedAt?: Date | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Timestamp the escrow was released to the vendor, or null if not released (#1402).',
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    example: '2026-05-22T14:32:00.000Z',
+  })
+  releasedAt?: Date | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Timestamp the escrow was refunded to the buyer, or null if not refunded (#1402).',
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    example: '2026-05-23T09:00:00.000Z',
+  })
+  refundedAt?: Date | null;
+
+  @ApiPropertyOptional({
+    description:
+      'When a DELIVERED escrow auto-releases to the vendor unless disputed: deliveredAt plus the auto-release window (48 hours). Null in every other state.',
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    example: '2026-05-22T14:32:00.000Z',
+  })
+  autoReleaseAt?: Date | null;
+
   @ApiProperty({
     description: 'Timestamp the escrow was created.',
     type: String,

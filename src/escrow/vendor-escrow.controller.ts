@@ -68,8 +68,8 @@ export class VendorEscrowController {
         schema: {
           type: 'string',
           example:
-            'id,itemName,itemRef,amount,currency,state,buyerAddress,createdAt,shippedAt,deliveredAt\n' +
-            'escrow-1,Laptop,REF-001,1000,USDC,FUNDED,GBUYER...,2026-01-01T00:00:00.000Z,,\n',
+            'id,itemName,itemRef,vendorNote,amount,currency,state,buyerAddress,createdAt,shippedAt,deliveredAt\n' +
+            'escrow-1,Laptop,REF-001,Gift wrap requested,1000,USDC,FUNDED,GBUYER...,2026-01-01T00:00:00.000Z,,\n',
         },
       },
     },

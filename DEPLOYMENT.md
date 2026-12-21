@@ -27,6 +27,7 @@ Set all required variables before running migrations or starting the service:
 - `SYSTEM_SIGNER_SECRET` — Stellar secret key used for transaction signing
 - `ADMIN_ADDRESS`
 - `ADMIN_NOTIFICATION_EMAIL` *(optional)* — email address for administrative dispute alert notifications; default: none (if unset, admin dispute alerts are skipped with a warning)
+- `DISPUTE_ESCALATION_HOURS` *(optional)* — age threshold for the daily stale-dispute summary; default: `72` hours
 - `STELLAR_NETWORK`
 - `STELLAR_WEBHOOK_SECRET` — required in production; validates inbound Stellar webhook payloads
 - `WEBHOOK_EVENT_RETENTION_DAYS` *(optional)* — retention window in days for processed Stellar webhook event records pruned by daily cleanup; default: `30`
@@ -307,6 +308,7 @@ The following table lists all environment variables validated by `configValidati
 | `CONTRACT_ID` | `—` | Yes (always required) | Soroban escrow contract identifier/address used for contract calls. |
 | `ADMIN_ADDRESS` | `—` | Yes (always required) | Stellar public key of the platform admin account. |
 | `ADMIN_NOTIFICATION_EMAIL` | `—` | No | Email address for administrative dispute alert notifications; alerts are skipped if unset. |
+| `DISPUTE_ESCALATION_HOURS` | `72` | No | Age in hours after which an unattended OPEN dispute is included in the daily admin summary. |
 | `AUTO_RELEASE_SOURCE_ADDRESS` | `—` | No | Stellar public key of the auto-release signing account; required to use the admin DLQ replay endpoint. |
 | `NODE_ENV` | `development` | No | Runtime environment (`development` \| `production` \| `test`). |
 | `SENDGRID_API_KEY` | `—` | No | SendGrid API key; enables email notifications when set. |

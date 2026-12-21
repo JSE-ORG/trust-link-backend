@@ -16,6 +16,7 @@ interface DisputeItem {
   reason: string;
   status: string;
   createdAt: string;
+  ageHours: number;
 }
 
 interface DisputesResponseBody {
@@ -211,6 +212,33 @@ describe('GET /admin/disputes filtering and sorting integration (issue #1295)', 
       'dispute-filter-3',
       'dispute-filter-2',
       'dispute-filter-1',
+    ]);
+  });
+
+  it('sorts by escrow amount, filters by minimum amount, and returns ageHours', async () => {
+    const sorted = await request(httpServer())
+      .get('/admin/disputes')
+      .set('Authorization', adminAuth())
+      .query({ sort: 'amount', direction: 'asc' })
+      .expect(200);
+    const sortedBody = sorted.body as DisputesResponseBody;
+    expect(sortedBody.data.map((dispute) => dispute.id)).toEqual([
+      'dispute-filter-1',
+      'dispute-filter-2',
+      'dispute-filter-3',
+    ]);
+    expect(sortedBody.data[0]?.ageHours).toEqual(expect.any(Number));
+
+    const filtered = await request(httpServer())
+      .get('/admin/disputes')
+      .set('Authorization', adminAuth())
+      .query({ minAmount: 200 })
+      .expect(200);
+    const filteredBody = filtered.body as DisputesResponseBody;
+    expect(filteredBody.total).toBe(2);
+    expect(filteredBody.data.map((dispute) => dispute.id)).toEqual([
+      'dispute-filter-3',
+      'dispute-filter-2',
     ]);
   });
 
