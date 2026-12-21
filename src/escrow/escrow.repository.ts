@@ -956,7 +956,7 @@ export class EscrowRepository {
         COUNT(*) AS "shipmentCount",
         percentile_cont(0.5) WITHIN GROUP (ORDER BY s."hours") AS "medianHours"
       FROM (
-        SELECT EXTRACT(EPOCH FROM ("shippedAt" - "fundedAt")) / 3600.0 AS "hours"
+        SELECT (EXTRACT(EPOCH FROM ("shippedAt" - "fundedAt")) / 3600.0)::float8 AS "hours"
         FROM "Escrow"
         WHERE "vendorAddress" = ${vendorAddress}
           AND "fundedAt" IS NOT NULL
