@@ -9,10 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Vendor-private escrow notes via `PATCH /escrow/:id/note`, returned only in vendor escrow listings and CSV exports.
-- Admin dispute sorting by escrow amount, minimum amount filtering, and per-item `ageHours`.
-- `GET /admin/disputes/stats` with status counts, open-dispute age percentiles, recent resolution time, and outcome totals.
-- Daily admin email summaries for OPEN disputes older than `DISPUTE_ESCALATION_HOURS` (default: 72).
+- `GET /vendor/analytics` stats include `topItems`: up to 10 best-selling items by completed escrow count, each with its `itemRef`, latest item name, completed count and volume per currency. Only `COMPLETED` and `RELEASED` escrows count.
+- `GET /vendors/:address` includes `medianShipHours`, the median hours from escrow funding to shipment over the last 90 days. It is `null` with fewer than 5 shipments in that window.
+- Vendors can set a unique public `handle` (3 to 30 lowercase letters, digits or hyphens) with `PATCH /vendor/profile`. A handle can be changed at most once every 30 days. `GET /vendors/:addressOrHandle` accepts either a Stellar address or a handle. Reserved names return 400 and handles held by another vendor return 409.
+- `POST /admin/workers/:name/run` starts one cycle of the `auto-release` or `tracking-poll` worker now and returns 202. It returns 409 if that worker is already running, and each run is written to the audit log.
 - Additional escrow and dispute lifecycle states for creation, cancellation, review, resolution, and abandonment.
 - Production Docker Compose profile with service health checks, restart policies, resource limits, and log rotation.
 - Optional `SEP10_SIGNING_SECRET` configuration for a dedicated, stable SEP-10 web-auth signing key.

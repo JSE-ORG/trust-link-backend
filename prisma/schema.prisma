@@ -248,15 +248,18 @@ model Notification {
 }
 
 model VendorProfile {
-  address      String   @id
-  businessName String
-  email        String?
-  phone        String?
-  description  String?
-  awayUntil    DateTime?
-  awayMessage  String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  address         String    @id
+  businessName    String
+  email           String?
+  phone           String?
+  description     String?
+  /// Public handle for shareable profile links, 3 to 30 lowercase letters,
+  /// digits or hyphens. Unique when set (#1425).
+  handle          String?   @unique
+  /// When `handle` was last set or changed. Drives the 30-day change cooldown.
+  handleChangedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   accountDetails    VendorAccountDetails?
   trackingSettings  VendorTrackingSettings?

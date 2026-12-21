@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   PrismaService,
@@ -80,6 +80,11 @@ export class VendorProfileRepository {
     return this.prisma.vendorProfile.findUnique({ where: { address } });
   }
 
+  /** Returns the vendor profile that holds `handle`, or null if no vendor has it (#1425). */
+  findByHandle(handle: string): Promise<VendorProfileRecord | null> {
+    return this.prisma.vendorProfile.findUnique({ where: { handle } });
+  }
+
   /** Creates or updates a vendor profile — safe to call without checking existence first. */
   upsert(
     address: string,
@@ -119,15 +124,33 @@ export class VendorProfileRepository {
     });
   }
 
-  /** Updates mutable fields on the vendor profile identified by address. */
-  update(
+  /**
+   * Updates mutable fields on the vendor profile identified by address.
+   *
+   * `handleChangedAt` is stored only when given, which the service does when
+   * the handle changes (#1425). A handle already held by another vendor fails
+   * the unique index; that is reported as a 409 rather than a 500, so two
+   * concurrent claims on one handle cannot both succeed.
+   */
+  async update(
     address: string,
     dto: UpdateVendorProfileDto,
+    handleChangedAt?: Date,
   ): Promise<VendorProfileRecord> {
-    return this.prisma.vendorProfile.update({
-      where: { address },
-      data: dto,
-    });
+    try {
+      return await this.prisma.vendorProfile.update({
+        where: { address },
+        data: handleChangedAt ? { ...dto, handleChangedAt } : dto,
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new ConflictException('Handle is already taken');
+      }
+      throw err;
+    }
   }
 
   /** Updates notification preferences for the vendor, creating tracking settings if they don't exist. */

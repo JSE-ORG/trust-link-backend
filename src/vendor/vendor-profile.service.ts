@@ -17,7 +17,11 @@ import { VendorProfileRepository } from './vendor-profile.repository';
 import { NotificationRepository } from '../notifications/notification.repository';
 import { VendorNotificationsQueryDto } from './dto/vendor-notifications-query.dto';
 import { TracingService } from '../tracing/tracing.service';
-import { VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION } from './vendor-profile.constants';
+import {
+  RESERVED_VENDOR_HANDLES,
+  VENDOR_HANDLE_CHANGE_COOLDOWN_MS,
+  VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION,
+} from './vendor-profile.constants';
 
 @Injectable()
 export class VendorProfileService {
@@ -144,8 +148,54 @@ export class VendorProfileService {
       if (!existing) {
         throw new NotFoundException('Vendor profile not found');
       }
-      return this.repository.update(address, dto);
+
+      // The handle is kept out of the generic update so it can only be written
+      // through the reservation, cooldown and uniqueness checks below (#1425).
+      const { handle, ...fields } = dto;
+      if (handle === undefined || handle === existing.handle) {
+        return this.repository.update(address, fields);
+      }
+
+      await this.assertHandleCanChange(address, existing, handle);
+      return this.repository.update(
+        address,
+        { ...fields, handle },
+        new Date(),
+      );
     });
+  }
+
+  /**
+   * Checks that the vendor at `address` may move to `handle` (#1425).
+   *
+   * A reserved name is a 400, because it is never available to anyone. A
+   * handle changed within the last 30 days is a 409, and so is a handle that
+   * another vendor already holds. The first time a vendor sets a handle there
+   * is no cooldown.
+   */
+  private async assertHandleCanChange(
+    address: string,
+    existing: VendorProfileRecord,
+    handle: string,
+  ): Promise<void> {
+    if (RESERVED_VENDOR_HANDLES.has(handle)) {
+      throw new BadRequestException('This handle is reserved');
+    }
+
+    if (existing.handle && existing.handleChangedAt) {
+      const sinceChange =
+        Date.now() - new Date(existing.handleChangedAt).getTime();
+      if (sinceChange < VENDOR_HANDLE_CHANGE_COOLDOWN_MS) {
+        throw new ConflictException(
+          'Handle can only be changed once every 30 days',
+        );
+      }
+    }
+
+    const holder = await this.repository.findByHandle(handle);
+    if (holder && holder.address !== address) {
+      throw new ConflictException('Handle is already taken');
+    }
   }
 
   /**

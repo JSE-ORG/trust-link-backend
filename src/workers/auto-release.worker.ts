@@ -121,6 +121,15 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
+   * True while a cycle started by {@link run} has not finished. Lets an admin
+   * trigger refuse a second cycle with a 409 instead of skipping it silently
+   * (#1424).
+   */
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  /**
    * Executes a single auto-release worker cycle, querying eligible escrows and submitting releases.
    *
    * @param referenceTime Timestamp used to evaluate release windows (defaults to now).

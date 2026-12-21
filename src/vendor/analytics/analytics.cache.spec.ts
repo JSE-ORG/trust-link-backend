@@ -25,6 +25,7 @@ describe('AnalyticsService caching (issue #1294)', () => {
       }),
       findNotificationChannels: jest.fn().mockResolvedValue(['EMAIL']),
       getVolumeByCurrency: jest.fn().mockResolvedValue([]),
+      getTopItems: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
   }
 

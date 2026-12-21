@@ -15,8 +15,7 @@ import { ApiKeysModule } from './admin/api-keys/api-keys.module';
 import { AdminEscrowsModule } from './admin/escrows/admin-escrows.module';
 import { AdminNotificationsModule } from './admin/notifications/admin-notifications.module';
 import { AdminVendorsModule } from './admin/vendors/admin-vendors.module';
-import { MaintenanceModule } from './admin/maintenance/maintenance.module';
-import { MaintenanceModeMiddleware } from './admin/maintenance/maintenance-mode.middleware';
+import { AdminWorkersModule } from './admin/workers/admin-workers.module';
 import { AuditLogModule } from './audit-log/audit-log.module';
 import { LogisticsModule } from './logistics/logistics.module';
 import { AppController } from './app.controller';
@@ -98,7 +97,7 @@ export function buildThrottlerOptions(
     AdminEscrowsModule,
     AdminNotificationsModule,
     AdminVendorsModule,
-    MaintenanceModule,
+    AdminWorkersModule, // issue #1424 – POST /admin/workers/:name/run
     QueueDashboardModule, // issue #75 – BullMQ dashboard at GET /admin/queues
     ApiKeysModule,
 

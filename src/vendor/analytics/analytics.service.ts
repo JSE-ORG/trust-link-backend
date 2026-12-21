@@ -2,16 +2,20 @@ import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { CacheService } from '../../cache/cache.service';
 import { ConfigService } from '../../config/config.service';
-import { AnalyticsRepository } from './analytics.repository';
+import { AnalyticsRepository, TopItemRow } from './analytics.repository';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor.constants';
 import { ChartDataResponse, DailyVolumeDataDto } from './analytics.dto';
 import {
   AnalyticsStatsResponse,
+  TopItemDto,
   TransactionStatsDto,
   ChannelMetricsDto,
   SalesFunnelDto,
   FunnelStepDto,
 } from './analytics-stats.dto';
+
+/** How many best-selling items the stats response lists (#1431). */
+export const TOP_ITEMS_LIMIT = 10;
 
 /**
  * Exact decimal arithmetic for the vendor stats aggregation (#843).
@@ -317,19 +321,28 @@ export class AnalyticsService {
               : {}),
           }
         : undefined;
-    const [groups, speedStats, notificationChannels, volumeByCurrency, funnelCounts] =
-      await Promise.all([
-        // One row per state, with the count and the exact `numeric` sum for that
-        // state. Uses the composite index on (vendorAddress, state).
-        this.repository.getEscrowStateGroups(vendorAddress, createdAtRange),
-        this.repository.getAverageShippingAndDeliveryTimes(
-          vendorAddress,
-          createdAtRange,
-        ),
-        this.repository.findNotificationChannels(vendorAddress),
-        this.repository.getVolumeByCurrency(vendorAddress, createdAtRange),
-        this.repository.getFunnelCounts(vendorAddress, createdAtRange),
-      ]);
+    const [
+      groups,
+      speedStats,
+      notificationChannels,
+      volumeByCurrency,
+      topItemRows,
+    ] = await Promise.all([
+      // One row per state, with the count and the exact `numeric` sum for that
+      // state. Uses the composite index on (vendorAddress, state).
+      this.repository.getEscrowStateGroups(vendorAddress, createdAtRange),
+      this.repository.getAverageShippingAndDeliveryTimes(
+        vendorAddress,
+        createdAtRange,
+      ),
+      this.repository.findNotificationChannels(vendorAddress),
+      this.repository.getVolumeByCurrency(vendorAddress, createdAtRange),
+      this.repository.getTopItems(
+        vendorAddress,
+        createdAtRange,
+        TOP_ITEMS_LIMIT,
+      ),
+    ]);
 
     // Active states: CREATED, FUNDED, SHIPPED, DELIVERED
     const activeStates = new Set(['CREATED', 'FUNDED', 'SHIPPED', 'DELIVERED']);
@@ -390,6 +403,7 @@ export class AnalyticsService {
       averageHoursToShip: speedStats.averageHoursToShip,
       averageHoursToDeliver: speedStats.averageHoursToDeliver,
       volumeByCurrency,
+      topItems: this.buildTopItems(topItemRows),
     };
 
     // Calculate rates
@@ -430,62 +444,38 @@ export class AnalyticsService {
     return response;
   }
 
-  private buildFunnel(funnelCounts: {
-    created: number;
-    funded: number;
-    shipped: number;
-    delivered: number;
-    completed: number;
-    cancelled: number;
-    disputed: number;
-  }): SalesFunnelDto {
-    const calculateRate = (from: number, to: number): number | null => {
-      if (from === 0) return null;
-      return (to / from) * 100;
-    };
+  /**
+   * Folds the (item, currency) rows from the repository into one entry per
+   * item (#1431). The repository already ranks the items, so the order of
+   * first appearance is the ranking order. Amounts are summed in decimal and
+   * converted to `number` once, per currency, and currencies stay apart.
+   */
+  private buildTopItems(rows: TopItemRow[]): TopItemDto[] {
+    const itemsByRef = new Map<string, TopItemDto>();
 
-    return {
-      created: {
-        count: funnelCounts.created,
-        conversionRate: calculateRate(
-          funnelCounts.created,
-          funnelCounts.funded,
-        ),
-      },
-      funded: {
-        count: funnelCounts.funded,
-        conversionRate: calculateRate(
-          funnelCounts.funded,
-          funnelCounts.shipped,
-        ),
-      },
-      shipped: {
-        count: funnelCounts.shipped,
-        conversionRate: calculateRate(
-          funnelCounts.shipped,
-          funnelCounts.delivered,
-        ),
-      },
-      delivered: {
-        count: funnelCounts.delivered,
-        conversionRate: calculateRate(
-          funnelCounts.delivered,
-          funnelCounts.completed,
-        ),
-      },
-      completed: {
-        count: funnelCounts.completed,
-        conversionRate: null,
-      },
-      cancelled: {
-        count: funnelCounts.cancelled,
-        conversionRate: null,
-      },
-      disputed: {
-        count: funnelCounts.disputed,
-        conversionRate: null,
-      },
-    };
+    for (const row of rows) {
+      let item = itemsByRef.get(row.itemRef);
+      if (!item) {
+        if (itemsByRef.size >= TOP_ITEMS_LIMIT) {
+          continue;
+        }
+        item = {
+          itemRef: row.itemRef,
+          itemName: row.itemName,
+          completedCount: Number(row.itemCompletedCount),
+          volumeByCurrency: [],
+        };
+        itemsByRef.set(row.itemRef, item);
+      }
+
+      item.volumeByCurrency.push({
+        currency: row.currency,
+        count: Number(row.currencyCount),
+        total: new Prisma.Decimal(row.currencyTotal).toNumber(),
+      });
+    }
+
+    return [...itemsByRef.values()];
   }
 
   private addCalendarDays(dateKey: string, days: number): string {
