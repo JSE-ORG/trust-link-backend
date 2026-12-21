@@ -1,6 +1,15 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { DisputeResponseDto } from '../../../escrow/dto/dispute-response.dto';
 
+export class AdminDisputeListItemDto extends DisputeResponseDto {
+  @ApiProperty({
+    description: 'Age of this dispute in hours, rounded to two decimal places.',
+    minimum: 0,
+    example: 36.5,
+  })
+  ageHours!: number;
+}
+
 /**
  * Paginated wrapper for the admin disputes listing at GET /admin/disputes.
  * Includes a single page of disputes (DisputeResponseDto), total count,
@@ -10,7 +19,7 @@ export class AdminDisputesPaginatedResponseDto {
   @ApiProperty({
     description:
       'Dispute records for this page, with full escrow and reason context.',
-    type: [DisputeResponseDto],
+    type: [AdminDisputeListItemDto],
     example: [
       {
         id: '2b8b9e44-bb2e-4e9b-9c31-0a7d9cf4a788',
@@ -20,7 +29,7 @@ export class AdminDisputesPaginatedResponseDto {
       },
     ],
   })
-  data!: DisputeResponseDto[];
+  data!: AdminDisputeListItemDto[];
 
   @ApiProperty({
     description:

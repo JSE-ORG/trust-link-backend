@@ -152,7 +152,7 @@ describe('GET /buyer/escrows and GET /vendor/escrows/export', () => {
     expect(res.headers['content-disposition']).toContain('escrows.csv');
     const lines = res.text.trim().split('\r\n');
     expect(lines[0]).toBe(
-      'id,itemName,itemRef,amount,currency,state,buyerAddress,createdAt,shippedAt,deliveredAt',
+      'id,itemName,itemRef,vendorNote,amount,currency,state,buyerAddress,createdAt,shippedAt,deliveredAt',
     );
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain(`"'=HYPERLINK(""http://x"")"`);

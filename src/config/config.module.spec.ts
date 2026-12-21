@@ -1023,6 +1023,28 @@ describe('ConfigModule (#946) — ADMIN_NOTIFICATION_EMAIL validation', () => {
     expect(error).toBeUndefined();
   });
 
+  describe('DISPUTE_ESCALATION_HOURS configuration', () => {
+    it('defaults to 72 hours', () => {
+      const { error, value } = configValidationSchema.validate(
+        { ...VALID_ENV },
+        VALIDATE_OPTIONS,
+      );
+
+      expect(error).toBeUndefined();
+      expect(value.DISPUTE_ESCALATION_HOURS).toBe(72);
+    });
+
+    it.each([0, -1, 1.5])('rejects invalid threshold %s', (hours) => {
+      const { error } = configValidationSchema.validate(
+        { ...VALID_ENV, DISPUTE_ESCALATION_HOURS: hours },
+        VALIDATE_OPTIONS,
+      );
+
+      expect(error).toBeDefined();
+      expect(error?.message).toContain('DISPUTE_ESCALATION_HOURS');
+    });
+  });
+
   it('accepts an unset ADMIN_NOTIFICATION_EMAIL (optional)', () => {
     const env: Record<string, unknown> = { ...VALID_ENV };
     delete env.ADMIN_NOTIFICATION_EMAIL;

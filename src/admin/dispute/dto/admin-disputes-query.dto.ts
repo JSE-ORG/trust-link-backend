@@ -5,6 +5,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Max,
@@ -18,6 +19,8 @@ import { IsStellarAddress } from '../../../common/validators/stellar-address.val
 export const ADMIN_DISPUTE_SORT_DIRECTIONS = ['asc', 'desc'] as const;
 export type AdminDisputeSortDirection =
   (typeof ADMIN_DISPUTE_SORT_DIRECTIONS)[number];
+export const ADMIN_DISPUTE_SORT_FIELDS = ['createdAt', 'amount'] as const;
+export type AdminDisputeSortField = (typeof ADMIN_DISPUTE_SORT_FIELDS)[number];
 
 export class AdminDisputesQueryDto {
   @ApiPropertyOptional({
@@ -78,14 +81,37 @@ export class AdminDisputesQueryDto {
   to?: string;
 
   @ApiPropertyOptional({
+    enum: [...ADMIN_DISPUTE_SORT_FIELDS, ...ADMIN_DISPUTE_SORT_DIRECTIONS],
+    default: 'createdAt',
+    description:
+      'Sort field: createdAt (default) or escrow amount. Legacy asc/desc values continue to set the createdAt direction.',
+    example: 'amount',
+  })
+  @IsOptional()
+  @IsIn([...ADMIN_DISPUTE_SORT_FIELDS, ...ADMIN_DISPUTE_SORT_DIRECTIONS])
+  sort?: AdminDisputeSortField | AdminDisputeSortDirection;
+
+  @ApiPropertyOptional({
     enum: ADMIN_DISPUTE_SORT_DIRECTIONS,
     default: 'desc',
-    description: 'Sort order by createdAt ("asc" or "desc", default "desc").',
-    example: 'asc',
+    description: 'Sort direction; defaults to desc.',
+    example: 'desc',
   })
   @IsOptional()
   @IsIn(ADMIN_DISPUTE_SORT_DIRECTIONS)
-  sort?: AdminDisputeSortDirection;
+  direction?: AdminDisputeSortDirection;
+
+  @ApiPropertyOptional({
+    minimum: 0.00000001,
+    description:
+      'Only include disputes whose escrow amount is at least this value.',
+    example: 100,
+  })
+  @Type(() => Number)
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 8 })
+  @Min(0.00000001)
+  minAmount?: number;
 
   @ApiPropertyOptional({
     minimum: 1,

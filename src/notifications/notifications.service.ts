@@ -20,6 +20,7 @@ import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 import { VendorAccountDetailsService } from '../vendor/vendor-account-details.service';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor/vendor.constants';
 import { VendorWebhookService } from '../vendor-webhooks/vendor-webhook.service';
+import type { StaleOpenDispute } from '../dispute/dispute.repository';
 
 interface SendGridClient {
   send(message: Record<string, unknown>): Promise<unknown>;
@@ -127,6 +128,7 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
  */
 interface DispatchOptions {
   paymentUrl?: string;
+  trackingCorrection?: boolean;
   /** ISO 639-1 language used for vendor-facing message text (#1391). */
   language?: string;
 }
@@ -395,6 +397,13 @@ export class NotificationsService implements OnModuleInit {
     return this.dispatchToBuyer('SHIPPED', escrow);
   }
 
+  /** Sends the buyer the corrected tracking number over their saved channels. */
+  notifyTrackingCorrection(escrow: EscrowRecord): Promise<void> {
+    return this.dispatchToBuyer('SHIPPED', escrow, {
+      trackingCorrection: true,
+    });
+  }
+
   /**
    * Notifies the buyer and vendor that delivery has been recorded for the escrow (#1159).
    * Prefers stored buyer contact over Stellar address.
@@ -481,6 +490,52 @@ export class NotificationsService implements OnModuleInit {
       return;
     }
     return this.dispatchEmail('DISPUTE_RESPONSE', escrow, adminEmail);
+  }
+
+  /** Emails admins one ordered summary of disputes that need attention. */
+  async notifyStaleDisputesAdmin(
+    disputes: readonly StaleOpenDispute[],
+    now = new Date(),
+  ): Promise<void> {
+    if (disputes.length === 0) {
+      return;
+    }
+
+    const adminEmail = this.adminNotificationEmail();
+    if (!adminEmail) {
+      this.logger.warn(
+        'ADMIN_NOTIFICATION_EMAIL is not configured — skipping stale dispute summary',
+      );
+      return;
+    }
+
+    const fromEmail = this.config?.get<string>('SENDGRID_FROM_EMAIL');
+    if (!fromEmail || this.sendGrid === noopSendGrid) {
+      this.logger.warn(
+        'SendGrid is not configured — skipping stale dispute summary',
+      );
+      return;
+    }
+
+    const lines = [...disputes]
+      .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+      .map((dispute) => {
+        const ageHours = Math.max(
+          0,
+          (now.getTime() - dispute.createdAt.getTime()) / 3_600_000,
+        );
+        return (
+          `Escrow ${dispute.escrowId} | Amount: ${dispute.amount} ${dispute.currency}` +
+          ` | Age: ${ageHours.toFixed(2)} hours | Reason: ${dispute.reason}`
+        );
+      });
+
+    await this.sendGrid.send({
+      to: adminEmail,
+      from: fromEmail,
+      subject: 'Stale disputes require attention',
+      text: `Open disputes requiring attention:\n\n${lines.join('\n')}`,
+    });
   }
 
   /**
@@ -949,6 +1004,13 @@ export class NotificationsService implements OnModuleInit {
             // #1391 — lets a single per-type template render localized copy.
             language: options?.language ?? 'en',
             ...(options?.paymentUrl ? { paymentUrl: options.paymentUrl } : {}),
+            ...(options?.trackingCorrection
+              ? {
+                  trackingCorrection: true,
+                  trackingId: escrow.trackingId,
+                  carrier: escrow.carrier,
+                }
+              : {}),
           },
           headers: { 'X-Request-ID': requestId },
         });
@@ -986,7 +1048,7 @@ export class NotificationsService implements OnModuleInit {
       type,
       channel: 'EMAIL',
       recipientAddress,
-      message: `${type}: ${escrow.itemName}`,
+      message: this.notificationMessage(type, escrow, options),
       providerMessageId,
       attemptCount,
       lastResponseCode,
@@ -1061,7 +1123,7 @@ export class NotificationsService implements OnModuleInit {
       type,
       channel: 'SMS',
       recipientAddress,
-      message: formatSmsMessage(type, escrow.itemName),
+      message: this.notificationMessage(type, escrow, options),
       providerMessageId,
       attemptCount,
       lastResponseCode,
@@ -1078,6 +1140,12 @@ export class NotificationsService implements OnModuleInit {
     escrow: EscrowRecord,
     options?: DispatchOptions,
   ): string {
+    if (options?.trackingCorrection) {
+      const tracking = escrow.trackingId ?? '';
+      const message = `Your shipment tracking number was updated: ${tracking}`;
+      return message.length > 160 ? `${message.slice(0, 157)}...` : message;
+    }
+
     const language = (options?.language ?? 'en').toLowerCase();
     const template = SMS_BODIES[language]?.[type];
 
@@ -1093,6 +1161,17 @@ export class NotificationsService implements OnModuleInit {
     }
     const label = PAY_LINK_LABELS[language] ?? 'Pay here:';
     return `${body} ${label} ${options.paymentUrl}`;
+  }
+
+  private notificationMessage(
+    type: NotificationType,
+    escrow: EscrowRecord,
+    options?: DispatchOptions,
+  ): string {
+    if (options?.trackingCorrection) {
+      return `Tracking number updated: ${escrow.trackingId ?? ''}`;
+    }
+    return `${type}: ${escrow.itemName}`;
   }
 
   /** Resolves after `ms` milliseconds. Extracted for test spying. */

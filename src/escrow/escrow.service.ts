@@ -29,6 +29,7 @@ import { EVIDENCE_FILE_EXTENSIONS } from './dto/evidence-upload-query.dto';
 import { S3PresignService } from '../common/services/s3-presign.service';
 import { EscrowRepository } from './escrow.repository';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
+import { sanitizeText } from '../common/sanitization/sanitize-text.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 import { CatalogueRepository } from '../vendor/catalogue.repository';
 import { DisputeRepository } from '../dispute/dispute.repository';
@@ -46,6 +47,9 @@ import {
 } from './escrow.types';
 import { ESCROW_EXPORT_MAX_ROWS } from './escrow.constants';
 import { BUYER_ESCROW_CSV_COLUMNS, escrowsToCsv } from './escrow-csv';
+import { computeAutoReleaseAt } from './escrow-auto-release';
+import { buildEscrowReceipt, RECEIPT_STATES } from './escrow-receipt';
+import type { EscrowReceiptDto } from './dto/escrow-receipt.dto';
 import {
   ONE_HOUR_SECONDS,
   SECONDS_PER_DAY,
@@ -614,6 +618,60 @@ export class EscrowService {
   }
 
   /**
+   * Builds the proof-of-purchase receipt for a settled escrow (#1405).
+   *
+   * Only the buyer, the vendor or an admin may read it. The access check runs
+   * before the state check, so a non-party never learns the escrow's state.
+   *
+   * @throws NotFoundException if the escrow does not exist.
+   * @throws ForbiddenException if the caller is not the buyer, the vendor or an admin.
+   * @throws ConflictException if the escrow is not COMPLETED, RELEASED or REFUNDED.
+   */
+  async getReceipt(
+    escrowId: string,
+    callerAddress: string,
+    isAdmin = false,
+  ): Promise<EscrowReceiptDto> {
+    return this.traced(
+      'get_receipt',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.actor.is_admin': isAdmin,
+      },
+      () => this.getReceiptInternal(escrowId, callerAddress, isAdmin),
+    );
+  }
+
+  private async getReceiptInternal(
+    escrowId: string,
+    callerAddress: string,
+    isAdmin: boolean,
+  ): Promise<EscrowReceiptDto> {
+    const escrow = await this.findById(escrowId);
+
+    if (
+      !isAdmin &&
+      escrow.buyerAddress !== callerAddress &&
+      escrow.vendorAddress !== callerAddress
+    ) {
+      throw new ForbiddenException(
+        'Only the buyer, vendor, or admin can view this receipt',
+      );
+    }
+
+    if (!RECEIPT_STATES.has(escrow.state)) {
+      throw new ConflictException(
+        `No receipt yet: escrow is ${escrow.state}. A receipt is issued once the escrow is COMPLETED, RELEASED or REFUNDED.`,
+      );
+    }
+
+    const vendor = await this.vendorProfileRepository?.findByAddress(
+      escrow.vendorAddress,
+    );
+    return buildEscrowReceipt(escrow, vendor?.businessName ?? '');
+  }
+
+  /**
    * Returns a paginated, sorted page of a vendor's escrows as summary DTOs.
    *
    * Unset query fields fall back to defaults (`sort: 'date'`, `order: 'desc'`,
@@ -653,6 +711,7 @@ export class EscrowService {
               tags: query.tags,
             },
           ),
+          true,
         ),
     );
   }
@@ -691,6 +750,25 @@ export class EscrowService {
           ),
         ),
     );
+  }
+
+  /** Sets or clears a note visible only to the vendor that owns the escrow. */
+  async updateVendorNote(
+    id: string,
+    vendorAddress: string,
+    vendorNote: string | null,
+  ): Promise<EscrowRecord> {
+    const escrow = await this.findById(id);
+    if (escrow.vendorAddress !== vendorAddress) {
+      throw new ForbiddenException(
+        'Only the escrow vendor can update its note',
+      );
+    }
+    const note =
+      typeof vendorNote === 'string' && vendorNote.trim()
+        ? sanitizeText(vendorNote, 1000) || null
+        : null;
+    return this.escrowRepository.updateVendorNote(id, note);
   }
 
   /** Returns state counts and currency totals for the authenticated buyer. */
@@ -774,6 +852,7 @@ export class EscrowService {
       page: number,
       limit: number,
     ) => Promise<VendorEscrowsResult>,
+    includeVendorNote = false,
   ): Promise<EscrowListPage> {
     const sort = query.sort ?? 'date';
     const order = query.order ?? 'desc';
@@ -783,7 +862,12 @@ export class EscrowService {
     const { data, total } = await fetch(sort, order, page, limit);
 
     return buildPaginatedEnvelope(
-      data.map((escrow) => this.toSummary(escrow)),
+      data.map((escrow) => ({
+        ...this.toSummary(escrow),
+        ...(includeVendorNote
+          ? { vendorNote: escrow.vendorNote ?? null }
+          : {}),
+      })),
       total,
       page,
       limit,
@@ -805,6 +889,9 @@ export class EscrowService {
       fundedAt: escrow.fundedAt ?? null,
       disputedAt: escrow.disputedAt ?? null,
       completedAt: escrow.completedAt ?? null,
+      releasedAt: escrow.releasedAt ?? null,
+      refundedAt: escrow.refundedAt ?? null,
+      autoReleaseAt: computeAutoReleaseAt(escrow),
       createdAt: escrow.createdAt,
       updatedAt: escrow.updatedAt,
     };
@@ -1193,6 +1280,99 @@ export class EscrowService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Corrects tracking details on a shipped escrow, up to three times.
+   * Permission/state checks happen before the repository's atomic limit check.
+   */
+  async correctTrackingNumber(
+    escrowId: string,
+    vendorAddress: string,
+    trackingId: string,
+    isAdmin = false,
+    carrier?: string,
+  ): Promise<EscrowRecord> {
+    return this.traced(
+      'correct_tracking_number',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.vendor.address': vendorAddress,
+      },
+      () =>
+        this.correctTrackingNumberInternal(
+          escrowId,
+          vendorAddress,
+          trackingId,
+          isAdmin,
+          carrier,
+        ),
+    );
+  }
+
+  private async correctTrackingNumberInternal(
+    escrowId: string,
+    vendorAddress: string,
+    trackingId: string,
+    isAdmin: boolean,
+    carrier?: string,
+  ): Promise<EscrowRecord> {
+    const normalizedTrackingId = trackingId?.trim();
+    if (!normalizedTrackingId || normalizedTrackingId.length < 3) {
+      throw new BadRequestException(
+        'Tracking ID must be at least 3 characters long',
+      );
+    }
+
+    const escrow = await this.findById(escrowId);
+    if (!isAdmin && escrow.vendorAddress !== vendorAddress) {
+      throw new ForbiddenException(
+        'Only the escrow vendor or admin can correct tracking details',
+      );
+    }
+    if (escrow.state !== 'SHIPPED') {
+      throw new ConflictException(
+        `Cannot correct tracking details for an escrow in ${escrow.state} state. Escrow must be in SHIPPED state.`,
+      );
+    }
+
+    const resolvedCarrier =
+      carrier?.trim() ||
+      this.logisticsRegistry?.detectCarrier(normalizedTrackingId) ||
+      escrow.carrier ||
+      null;
+    if (
+      escrow.trackingId === normalizedTrackingId &&
+      escrow.carrier === resolvedCarrier
+    ) {
+      return escrow;
+    }
+
+    const corrected = await this.escrowRepository.correctTrackingNumber(
+      escrowId,
+      normalizedTrackingId,
+      resolvedCarrier,
+      {
+        type: isAdmin ? 'ADMIN' : 'VENDOR',
+        address: vendorAddress,
+      },
+    );
+
+    await Promise.all([
+      this.cacheService?.del(`tracking:${escrow.trackingId}`),
+      this.cacheService?.del(`tracking:${normalizedTrackingId}`),
+    ]);
+
+    this.notificationsService
+      .notifyTrackingCorrection(corrected)
+      .catch((error) => {
+        this.logger.error(
+          `Failed to send tracking correction notification for escrow ${corrected.id}`,
+          error,
+        );
+      });
+
+    return corrected;
   }
 
   // ── Issue #28 ─────────────────────────────────────────────────────────────
@@ -1648,5 +1828,76 @@ export class EscrowService {
         return { skipped: true, reason: 'unknown_event_type' };
       }
     }
+  }
+
+  /**
+   * Duplicates an existing escrow with a new item reference.
+   * Issue #1412.
+   */
+  async duplicateEscrow(
+    sourceEscrowId: string,
+    dto: import('./dto/duplicate-escrow.dto').DuplicateEscrowDto,
+    vendorAddress: string,
+    idempotencyKey: string,
+  ): Promise<EscrowWithPaymentUrl> {
+    return this.traced(
+      'duplicate_escrow',
+      {
+        'trustlink.escrow.source_id': sourceEscrowId,
+        'trustlink.vendor.address': vendorAddress,
+      },
+      async () => {
+        // Find source escrow
+        const sourceEscrow = await this.findById(sourceEscrowId);
+
+        // Verify vendor owns the source escrow
+        if (sourceEscrow.vendorAddress !== vendorAddress) {
+          throw new NotFoundException('Escrow not found');
+        }
+
+        // Create new escrow with copied fields
+        const createDto: CreateEscrowDto = {
+          itemName: sourceEscrow.itemName,
+          itemRef: dto.itemRef,
+          amount: Number(sourceEscrow.amount),
+          currency: sourceEscrow.currency,
+          buyerAddress: dto.buyerAddress || sourceEscrow.buyerAddress,
+          shippingWindow: SECONDS_PER_DAY * 7, // Default 7 days
+          description: '', // Copy description if it exists
+          tags: sourceEscrow.tags || [],
+        };
+
+        // Use the existing create logic with idempotency
+        return this.createIdempotent(idempotencyKey, createDto, vendorAddress);
+      },
+    );
+  }
+
+  /**
+   * Creates a review for a completed escrow.
+   * Issue #1414.
+   */
+  async createReview(
+    escrowId: string,
+    buyerAddress: string,
+    dto: import('./dto/create-review.dto').CreateReviewDto,
+  ) {
+    return this.traced(
+      'create_review',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.buyer.address': buyerAddress,
+      },
+      async () => {
+        // Import and delegate to vendor review service
+        const { VendorReviewService } = await import(
+          '../vendor/vendor-review.service'
+        );
+        const reviewService = new VendorReviewService(
+          this.escrowRepository.prisma,
+        );
+        return reviewService.createReview(escrowId, buyerAddress, dto);
+      },
+    );
   }
 }

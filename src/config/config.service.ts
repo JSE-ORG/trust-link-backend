@@ -34,6 +34,9 @@ export interface Config {
   /** Secret used to sign simulated S3 pre-signed evidence URLs (required). */
   PRESIGN_SECRET: string;
   ADMIN_ADDRESS: string;
+  ADMIN_NOTIFICATION_EMAIL?: string;
+  /** Validated threshold for the daily stale-dispute escalation worker. */
+  DISPUTE_ESCALATION_HOURS: number;
   AUTO_RELEASE_SOURCE_ADDRESS?: string;
   NODE_ENV: 'development' | 'production' | 'test';
   SENDGRID_API_KEY?: string;
@@ -129,6 +132,11 @@ export class ConfigService {
       SEP10_JWT_SECRET: this.get('SEP10_JWT_SECRET'),
       PRESIGN_SECRET: this.get('PRESIGN_SECRET'),
       ADMIN_ADDRESS: this.get('ADMIN_ADDRESS'),
+      ADMIN_NOTIFICATION_EMAIL: this.nestConfigService.get(
+        'ADMIN_NOTIFICATION_EMAIL',
+        { infer: true },
+      ),
+      DISPUTE_ESCALATION_HOURS: this.get('DISPUTE_ESCALATION_HOURS'),
       AUTO_RELEASE_SOURCE_ADDRESS: this.nestConfigService.get(
         'AUTO_RELEASE_SOURCE_ADDRESS',
         { infer: true },
