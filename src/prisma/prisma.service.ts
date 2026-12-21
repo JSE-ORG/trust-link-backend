@@ -74,6 +74,10 @@ export interface EscrowRecord {
   fundedAt?: Date | null;
   disputedAt?: Date | null;
   completedAt?: Date | null;
+  /** When the escrow was refunded (#1402). */
+  refundedAt?: Date | null;
+  /** When the escrow was released to the vendor (#1402). */
+  releasedAt?: Date | null;
   buyerContactEmail?: string | null;
   buyerContactPhone?: string | null;
   createdAt: Date;

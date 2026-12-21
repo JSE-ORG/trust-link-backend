@@ -756,6 +756,8 @@ export class EscrowService {
       fundedAt: escrow.fundedAt ?? null,
       disputedAt: escrow.disputedAt ?? null,
       completedAt: escrow.completedAt ?? null,
+      releasedAt: escrow.releasedAt ?? null,
+      refundedAt: escrow.refundedAt ?? null,
       autoReleaseAt: computeAutoReleaseAt(escrow),
       createdAt: escrow.createdAt,
       updatedAt: escrow.updatedAt,

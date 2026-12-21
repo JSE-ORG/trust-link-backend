@@ -38,6 +38,8 @@ const ESCROW_DATE_FIELDS = [
   'fundedAt',
   'disputedAt',
   'completedAt',
+  'refundedAt',
+  'releasedAt',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -519,10 +521,7 @@ export class EscrowRepository {
   }
 
   /** Transitions the escrow to COMPLETED and invalidates the cache. */
-  async markCompleted(
-    id: string,
-    actor?: EscrowActor,
-  ): Promise<EscrowRecord> {
+  async markCompleted(id: string, actor?: EscrowActor): Promise<EscrowRecord> {
     const existing = await this.findById(id);
     const data: Prisma.EscrowUpdateInput = { state: 'COMPLETED' };
     if (!existing?.completedAt) {
@@ -537,12 +536,15 @@ export class EscrowRepository {
     return toEscrowRecord(result);
   }
 
-  /** Transitions the escrow to REFUNDED and invalidates the cache. */
+  /**
+   * Transitions the escrow to REFUNDED, records `refundedAt` in the same write
+   * (#1402), and invalidates the cache.
+   */
   async markRefunded(id: string, actor?: EscrowActor): Promise<EscrowRecord> {
     const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
-      data: { state: 'REFUNDED' },
+      data: { state: 'REFUNDED', refundedAt: new Date() },
     });
     await this.writeEvent(id, existing?.state ?? null, 'REFUNDED', actor);
     await this.invalidate(id);
@@ -799,8 +801,9 @@ export class EscrowRepository {
   }
 
   /**
-   * Finalises an auto-release by transitioning to RELEASED and recording
-   * the on-chain transaction hash, then invalidates the cache.
+   * Finalises an auto-release by transitioning to RELEASED, recording the
+   * on-chain transaction hash and `releasedAt` in the same write (#1402), then
+   * invalidates the cache.
    */
   async markAutoReleased(
     id: string,
@@ -810,7 +813,11 @@ export class EscrowRepository {
     const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
-      data: { state: 'RELEASED', autoReleaseTxHash: txHash },
+      data: {
+        state: 'RELEASED',
+        autoReleaseTxHash: txHash,
+        releasedAt: new Date(),
+      },
     });
     await this.writeEvent(id, existing?.state ?? null, 'RELEASED', actor);
     await this.invalidate(id);

@@ -64,6 +64,12 @@ model Escrow {
   fundedAt               DateTime?
   disputedAt             DateTime?
   completedAt            DateTime?
+  /// When the escrow was refunded to the buyer (#1402). Set in the same write
+  /// that moves the escrow to REFUNDED.
+  refundedAt             DateTime?
+  /// When the escrow was released to the vendor (#1402). Set in the same write
+  /// that moves the escrow to RELEASED.
+  releasedAt             DateTime?
   createdAt              DateTime       @default(now())
   updatedAt              DateTime       @updatedAt
   disputes               Dispute[]
