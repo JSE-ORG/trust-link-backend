@@ -45,6 +45,7 @@ import {
 } from './escrow.types';
 import { ESCROW_EXPORT_MAX_ROWS } from './escrow.constants';
 import { BUYER_ESCROW_CSV_COLUMNS, escrowsToCsv } from './escrow-csv';
+import { computeAutoReleaseAt } from './escrow-auto-release';
 import {
   ONE_HOUR_SECONDS,
   SECONDS_PER_DAY,
@@ -755,6 +756,7 @@ export class EscrowService {
       fundedAt: escrow.fundedAt ?? null,
       disputedAt: escrow.disputedAt ?? null,
       completedAt: escrow.completedAt ?? null,
+      autoReleaseAt: computeAutoReleaseAt(escrow),
       createdAt: escrow.createdAt,
       updatedAt: escrow.updatedAt,
     };

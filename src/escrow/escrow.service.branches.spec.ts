@@ -275,6 +275,26 @@ describe('EscrowService.toPublicEscrow', () => {
     expect(result).not.toHaveProperty('buyerContactPhone');
     expect(result.id).toBe('e-1');
   });
+
+  it('sets autoReleaseAt to the release time for a DELIVERED escrow (#1408)', () => {
+    const deliveredAt = new Date('2026-05-20T14:32:00.000Z');
+    const escrow = makeEscrow({ state: 'DELIVERED', deliveredAt });
+    const svc = makeService();
+    const result = (svc as unknown as Priv)['toPublicEscrow'](escrow) as {
+      autoReleaseAt: Date | null;
+    };
+    expect(result.autoReleaseAt).toEqual(
+      new Date(deliveredAt.getTime() + 48 * 60 * 60 * 1000),
+    );
+  });
+
+  it('sets autoReleaseAt to null in every state other than DELIVERED (#1408)', () => {
+    const svc = makeService();
+    const result = (svc as unknown as Priv)['toPublicEscrow'](
+      makeEscrow({ state: 'SHIPPED', deliveredAt: null }),
+    ) as { autoReleaseAt: Date | null };
+    expect(result.autoReleaseAt).toBeNull();
+  });
 });
 
 // ── toSummary ─────────────────────────────────────────────────────────────────
