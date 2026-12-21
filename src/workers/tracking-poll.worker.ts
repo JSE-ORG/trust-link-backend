@@ -156,6 +156,15 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
+   * True while a cycle started by {@link run} has not finished. Lets an admin
+   * trigger refuse a second cycle with a 409 instead of skipping it silently
+   * (#1424).
+   */
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  /**
    * Executes a polling cycle to sync shipment delivery status from carriers and update escrows.
    */
   async run(): Promise<void> {
