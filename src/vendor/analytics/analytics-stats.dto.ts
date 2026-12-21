@@ -15,6 +15,54 @@ export class VendorCurrencyVolumeDto {
   average!: number;
 }
 
+/** Completed escrow count and volume for one item in one currency. */
+export class TopItemCurrencyVolumeDto {
+  @ApiProperty({ example: 'USDC' })
+  currency!: string;
+
+  @ApiProperty({
+    description: 'Completed escrows for this item in this currency.',
+    example: 7,
+  })
+  count!: number;
+
+  @ApiProperty({
+    description: 'Exact sum of completed escrow amounts for this item in this currency.',
+    example: 1402.5,
+  })
+  total!: number;
+}
+
+/** One of the vendor's best-selling items over the requested range (#1431). */
+export class TopItemDto {
+  @ApiProperty({
+    description: 'Item reference the vendor assigned to the escrow.',
+    example: 'SKU-1042',
+  })
+  itemRef!: string;
+
+  @ApiProperty({
+    description:
+      'Item name from the most recently created escrow with this itemRef.',
+    example: 'Vintage Nike Jacket – Size M',
+  })
+  itemName!: string;
+
+  @ApiProperty({
+    description:
+      'Completed or released escrows for this item across all currencies.',
+    example: 9,
+  })
+  completedCount!: number;
+
+  @ApiProperty({
+    description:
+      'Completed escrow count and volume per currency. Currencies are never added together.',
+    type: [TopItemCurrencyVolumeDto],
+  })
+  volumeByCurrency!: TopItemCurrencyVolumeDto[];
+}
+
 /**
  * Aggregate transaction statistics for the authenticated vendor,
  * including volume, counts, rates, and averages.
@@ -47,6 +95,13 @@ export class TransactionStatsDto {
     example: [{ currency: 'USDC', total: 2450.5, count: 12, average: 204.21 }],
   })
   volumeByCurrency!: VendorCurrencyVolumeDto[];
+
+  @ApiProperty({
+    description:
+      'Up to 10 best-selling items by completed escrow count, for the requested range. Only COMPLETED and RELEASED escrows count.',
+    type: [TopItemDto],
+  })
+  topItems!: TopItemDto[];
 
   @ApiProperty({
     description:
