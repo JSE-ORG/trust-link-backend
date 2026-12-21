@@ -84,4 +84,36 @@ export class AdminStatsDto {
     example: 2521.3,
   })
   averageEscrowAmount!: number;
+
+  @ApiProperty({
+    description:
+      'Issue #1420 — Median hours from fundedAt to shippedAt for completed escrows.',
+    example: 24.5,
+    nullable: true,
+  })
+  medianFulfilmentHours!: number | null;
+
+  @ApiProperty({
+    description:
+      'Issue #1420 — 90th percentile hours from fundedAt to shippedAt for completed escrows.',
+    example: 48.0,
+    nullable: true,
+  })
+  p90FulfilmentHours!: number | null;
+
+  @ApiProperty({
+    description:
+      'Issue #1420 — Median hours from shippedAt to deliveredAt for completed escrows.',
+    example: 72.0,
+    nullable: true,
+  })
+  medianDeliveryHours!: number | null;
+
+  @ApiProperty({
+    description:
+      'Issue #1420 — 90th percentile hours from shippedAt to deliveredAt for completed escrows.',
+    example: 120.0,
+    nullable: true,
+  })
+  p90DeliveryHours!: number | null;
 }
