@@ -18,6 +18,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { Prisma } from '@prisma/client';
 import { THROTTLE_WINDOW_MS } from '../../common/security/throttle.config';
 import { isValidStellarPublicKey } from '../../stellar/key-validation';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
@@ -38,6 +39,9 @@ import { UpdateVendorVerificationDto } from './dto/update-vendor-verification.dt
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../../auth/auth-user';
+import { TopVendorsQueryDto } from './dto/top-vendors-query.dto';
+import { TopVendorResponseDto } from './dto/top-vendor-response.dto';
+import { PrismaService } from '../../prisma/prisma.service';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -49,6 +53,7 @@ export class AdminVendorsController {
     private readonly analyticsService: AnalyticsService,
     private readonly accountDetailsRepository: VendorAccountDetailsRepository,
     private readonly auditLogService: AuditLogService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /**
@@ -74,6 +79,65 @@ export class AdminVendorsController {
     @Query() query: AdminVendorsQueryDto,
   ): Promise<AdminVendorsPaginatedResponseDto> {
     return this.vendorProfileRepository.listVendorsForAdmin(query);
+  }
+
+  /**
+   * Issue #1421 — Retrieves top vendors by total volume or escrow count.
+   *
+   * @param query Sort order (volume/count) and limit.
+   * @returns List of top vendors with aggregated stats.
+   */
+  @ApiOperation({ summary: 'Get top vendors by volume or count (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'List of top vendors.',
+    type: [TopVendorResponseDto],
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('top')
+  async getTopVendors(
+    @Query() query: TopVendorsQueryDto,
+  ): Promise<TopVendorResponseDto[]> {
+    const sortBy = query.sortBy ?? 'volume';
+    const limit = query.limit ?? 10;
+
+    type VendorStatsRow = {
+      address: string;
+      businessName: string;
+      totalVolume: number;
+      escrowCount: bigint;
+    };
+
+    const orderByColumn = sortBy === 'volume' ? '"totalVolume"' : '"escrowCount"';
+
+    const rows = await this.prisma.$queryRaw<VendorStatsRow[]>`
+      SELECT
+        v.address,
+        v."businessName",
+        COALESCE(SUM(e.amount), 0)::float AS "totalVolume",
+        COUNT(e.id)::bigint AS "escrowCount"
+      FROM "VendorProfile" v
+      LEFT JOIN "Escrow" e ON e."vendorAddress" = v.address
+      GROUP BY v.address, v."businessName"
+      HAVING COUNT(e.id) > 0
+      ORDER BY ${sortBy === 'volume' ? Prisma.raw('"totalVolume"') : Prisma.raw('"escrowCount"')} DESC
+      LIMIT ${limit}
+    `;
+
+    return rows.map((row) => {
+      const escrowCount = Number(row.escrowCount);
+      return {
+        address: row.address,
+        businessName: row.businessName,
+        totalVolume: row.totalVolume,
+        escrowCount,
+        averageEscrowAmount:
+          escrowCount > 0 ? row.totalVolume / escrowCount : 0,
+      };
+    });
   }
 
   /**

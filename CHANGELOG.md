@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /escrow/:id/dispute/response` lets the party that did not open a dispute give their account once, while it is `OPEN` or `UNDER_REVIEW`. The response is returned by `GET /escrow/:id/dispute` and the admin dispute list, and the admin is emailed. Disputes now record who opened them (`openedByRole`).
 - Dispute message threads: `GET`/`POST /escrow/:id/dispute/messages` for the buyer and vendor, and `GET`/`POST /admin/disputes/:id/messages` for admins. Posting closes once the dispute is resolved. Other participants are emailed at most once per thread per 10 minutes.
 - Optional `SENDGRID_TEMPLATE_DISPUTE_RESPONSE` and `SENDGRID_TEMPLATE_DISPUTE_MESSAGE` configuration for the two new dispute emails.
+- `PATCH /escrow/:id/tracking` for vendors and admins to correct shipped tracking details up to three times, with buyer notifications and an audit history; `GET /escrow/:id/receipt` for printable receipts; and escrow response timestamps for auto-release, release and refund lifecycle events.
 
 ### Changed
 

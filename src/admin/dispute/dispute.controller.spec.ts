@@ -5,11 +5,12 @@ import { DisputeController } from './dispute.controller';
 import { DisputeService } from './dispute.service';
 import { AdminDisputesQueryDto } from './dto/admin-disputes-query.dto';
 import { AdminAuditLogQueryDto } from './dto/admin-audit-log-query.dto';
+import { AdminDisputeStatsQueryDto } from './dto/admin-dispute-stats-query.dto';
 
 describe('DisputeController', () => {
   let controller: DisputeController;
   let disputeService: jest.Mocked<
-    Pick<DisputeService, 'getDisputes' | 'resolve'>
+    Pick<DisputeService, 'getDisputes' | 'getDisputeStats' | 'resolve'>
   >;
   let auditLogService: jest.Mocked<
     Pick<AuditLogService, 'findAll' | 'append' | 'exportCsv'>
@@ -18,6 +19,7 @@ describe('DisputeController', () => {
   beforeEach(async () => {
     disputeService = {
       getDisputes: jest.fn(),
+      getDisputeStats: jest.fn(),
       resolve: jest.fn(),
     };
 
@@ -107,6 +109,24 @@ describe('DisputeController', () => {
 
       expect(disputeService.getDisputes).toHaveBeenCalledWith(query);
       expect(result).toBe(expected);
+    });
+  });
+
+  describe('getDisputeStats', () => {
+    it('delegates the optional date range to the service', async () => {
+      const expected = {
+        countsByStatus: {},
+        openDisputeAgeHours: { median: null, p90: null },
+        medianResolutionHoursLast30Days: null,
+        resolutionOutcomes: { release: 0, refund: 0 },
+      };
+      disputeService.getDisputeStats.mockResolvedValue(expected as never);
+      const query = Object.assign(new AdminDisputeStatsQueryDto(), {
+        from: '2026-05-01',
+      });
+
+      await expect(controller.getDisputeStats(query)).resolves.toBe(expected);
+      expect(disputeService.getDisputeStats).toHaveBeenCalledWith(query);
     });
   });
 

@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { EscrowState } from '../../prisma/prisma.service';
 
 /**
@@ -59,6 +59,14 @@ export class EscrowSummaryDto {
     example: 'TRK-1Z999AA10123456784',
   })
   trackingId!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Private note visible only to the authenticated vendor.',
+    nullable: true,
+    maxLength: 1000,
+    example: 'Buyer asked for Friday delivery.',
+  })
+  vendorNote?: string | null;
 
   @ApiProperty({
     description: 'Timestamp the escrow was created.',

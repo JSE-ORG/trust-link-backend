@@ -138,6 +138,7 @@ export class AppModule implements NestModule {
         SecurityMiddleware,
         TracingMiddleware,
         LoggerMiddleware,
+        MaintenanceModeMiddleware,
       )
       .forRoutes('*');
   }

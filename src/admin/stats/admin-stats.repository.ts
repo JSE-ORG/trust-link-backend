@@ -170,4 +170,62 @@ export class AdminStatsRepository {
       ORDER BY b.date ASC
     `;
   }
+
+  /**
+   * Issue #1420 — Calculates median and p90 hours from fundedAt to shippedAt
+   * for escrows that have both timestamps.
+   */
+  async getFulfilmentSpeedStats(
+    range?: DateRangeFilter,
+  ): Promise<{ median: number | null; p90: number | null }> {
+    type PercentileRow = [{ median: number | null; p90: number | null }];
+    const where = range ? { createdAt: range } : undefined;
+
+    const rows = await this.prisma.$queryRaw<PercentileRow>`
+      SELECT
+        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("shippedAt" - "fundedAt")) / 3600)::float AS median,
+        PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("shippedAt" - "fundedAt")) / 3600)::float AS p90
+      FROM "Escrow"
+      WHERE "fundedAt" IS NOT NULL
+        AND "shippedAt" IS NOT NULL
+        ${range?.gte ? Prisma.sql`AND "createdAt" >= ${range.gte}` : Prisma.empty}
+        ${range?.lte ? Prisma.sql`AND "createdAt" <= ${range.lte}` : Prisma.empty}
+        ${range?.lt ? Prisma.sql`AND "createdAt" < ${range.lt}` : Prisma.empty}
+    `;
+
+    const row = rows[0];
+    return {
+      median: row?.median ?? null,
+      p90: row?.p90 ?? null,
+    };
+  }
+
+  /**
+   * Issue #1420 — Calculates median and p90 hours from shippedAt to deliveredAt
+   * for escrows that have both timestamps.
+   */
+  async getDeliverySpeedStats(
+    range?: DateRangeFilter,
+  ): Promise<{ median: number | null; p90: number | null }> {
+    type PercentileRow = [{ median: number | null; p90: number | null }];
+    const where = range ? { createdAt: range } : undefined;
+
+    const rows = await this.prisma.$queryRaw<PercentileRow>`
+      SELECT
+        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("deliveredAt" - "shippedAt")) / 3600)::float AS median,
+        PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM ("deliveredAt" - "shippedAt")) / 3600)::float AS p90
+      FROM "Escrow"
+      WHERE "shippedAt" IS NOT NULL
+        AND "deliveredAt" IS NOT NULL
+        ${range?.gte ? Prisma.sql`AND "createdAt" >= ${range.gte}` : Prisma.empty}
+        ${range?.lte ? Prisma.sql`AND "createdAt" <= ${range.lte}` : Prisma.empty}
+        ${range?.lt ? Prisma.sql`AND "createdAt" < ${range.lt}` : Prisma.empty}
+    `;
+
+    const row = rows[0];
+    return {
+      median: row?.median ?? null,
+      p90: row?.p90 ?? null,
+    };
+  }
 }
