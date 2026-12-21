@@ -40,18 +40,21 @@ function escrow(overrides: Partial<EscrowRecord> = {}): EscrowRecord {
 
 describe('escrowsToCsv', () => {
   it('writes the header row and one row per escrow, without contact fields', () => {
-    const csv = escrowsToCsv([escrow()]);
+    const csv = escrowsToCsv([escrow({ vendorNote: 'Gift wrap requested' })]);
 
     expect(csv.split('\r\n')).toEqual([
-      'id,itemName,itemRef,amount,currency,state,buyerAddress,createdAt,shippedAt,deliveredAt',
-      'e-1,Camera,SKU-1,2499.99,USDC,SHIPPED,GBUYER,2026-03-01T09:00:00.000Z,2026-03-02T10:00:00.000Z,',
+      'id,itemName,itemRef,vendorNote,amount,currency,state,buyerAddress,createdAt,shippedAt,deliveredAt',
+      'e-1,Camera,SKU-1,Gift wrap requested,2499.99,USDC,SHIPPED,GBUYER,2026-03-01T09:00:00.000Z,2026-03-02T10:00:00.000Z,',
       '',
     ]);
     expect(csv).not.toContain('secret');
   });
 
-  it('adds vendorAddress for the admin column list', () => {
-    const csv = escrowsToCsv([escrow()], ADMIN_ESCROW_CSV_COLUMNS);
+  it('excludes vendor notes from the admin column list', () => {
+    const csv = escrowsToCsv(
+      [escrow({ vendorNote: 'Gift wrap requested' })],
+      ADMIN_ESCROW_CSV_COLUMNS,
+    );
 
     expect(csv.split('\r\n')).toEqual([
       'id,itemName,itemRef,amount,currency,state,buyerAddress,vendorAddress,createdAt,shippedAt,deliveredAt',
@@ -59,6 +62,7 @@ describe('escrowsToCsv', () => {
       '',
     ]);
     expect(csv).not.toContain('secret');
+    expect(csv).not.toContain('Gift wrap requested');
   });
 
   it.each(['=', '+', '-', '@', '\t', '\r'])(

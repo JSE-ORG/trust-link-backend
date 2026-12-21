@@ -81,6 +81,7 @@ export interface EscrowRecord {
   releasedAt?: Date | null;
   buyerContactEmail?: string | null;
   buyerContactPhone?: string | null;
+  vendorNote?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }

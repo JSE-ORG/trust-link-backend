@@ -61,6 +61,7 @@ model Escrow {
   disputeId              String?
   buyerContactEmail      String?
   buyerContactPhone      String?
+  vendorNote             String?        @db.VarChar(1000)
   cancelledAt            DateTime?
   fundedAt               DateTime?
   disputedAt             DateTime?
