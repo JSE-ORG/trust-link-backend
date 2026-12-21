@@ -19,6 +19,8 @@ import { DisputeRepository } from '../../dispute/dispute.repository';
 import { ContractService } from '../../stellar/contract.service';
 import { ConfigService } from '../../config/config.service';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { resolveDateRange } from '../../common/date-range';
+import type { AdminDisputeStatsResponseDto } from './dto/admin-dispute-stats-response.dto';
 
 @Injectable()
 export class DisputeService {
@@ -64,11 +66,13 @@ export class DisputeService {
     reason?: string;
     from?: string;
     to?: string;
-    sort?: 'asc' | 'desc';
+    sort?: 'createdAt' | 'amount' | 'asc' | 'desc';
+    direction?: 'asc' | 'desc';
+    minAmount?: number;
     page?: number;
     limit?: number;
   }): Promise<{
-    data: DisputeRecord[];
+    data: Array<DisputeRecord & { ageHours: number }>;
     total: number;
     page: number;
     limit: number;
@@ -100,17 +104,24 @@ export class DisputeService {
     }
 
     const where: Prisma.DisputeWhereInput = {};
+    const escrowFilter: Prisma.EscrowWhereInput = {};
     if (query.status) {
       where.status = query.status;
     }
     if (query.reason) {
       where.reason = query.reason;
     }
-    if (query.vendorAddress || query.buyerAddress) {
-      where.escrow = {
-        ...(query.vendorAddress ? { vendorAddress: query.vendorAddress } : {}),
-        ...(query.buyerAddress ? { buyerAddress: query.buyerAddress } : {}),
-      };
+    if (query.vendorAddress) {
+      escrowFilter.vendorAddress = query.vendorAddress;
+    }
+    if (query.buyerAddress) {
+      escrowFilter.buyerAddress = query.buyerAddress;
+    }
+    if (query.minAmount !== undefined) {
+      escrowFilter.amount = { gte: query.minAmount };
+    }
+    if (Object.keys(escrowFilter).length > 0) {
+      where.escrow = escrowFilter;
     }
     if (fromDate || toExclusive || toInclusive) {
       where.createdAt = {
@@ -122,18 +133,48 @@ export class DisputeService {
 
     const hasFilters = Object.keys(where).length > 0;
     const effectiveWhere = hasFilters ? where : undefined;
-    const sortDirection: 'asc' | 'desc' = query.sort ?? 'desc';
+    const legacyDirection =
+      query.sort === 'asc' || query.sort === 'desc' ? query.sort : undefined;
+    const sortDirection: 'asc' | 'desc' =
+      query.direction ?? legacyDirection ?? 'desc';
+    const sortField = query.sort === 'amount' ? 'amount' : 'createdAt';
 
     const [data, total] = await Promise.all([
       this.disputeRepository.findMany({
         where: effectiveWhere,
-        orderBy: { createdAt: sortDirection },
+        orderBy:
+          sortField === 'amount'
+            ? { escrow: { amount: sortDirection } }
+            : { createdAt: sortDirection },
         skip,
         take: limit,
       }),
       this.disputeRepository.count(effectiveWhere),
     ]);
-    return buildPaginatedEnvelope(data, total, page, limit);
+    const now = Date.now();
+    return buildPaginatedEnvelope(
+      data.map((dispute) => ({
+        ...dispute,
+        ageHours: Math.max(
+          0,
+          Number(((now - dispute.createdAt.getTime()) / 3_600_000).toFixed(2)),
+        ),
+      })),
+      total,
+      page,
+      limit,
+    );
+  }
+
+  /** Returns database-aggregated dispute workload and resolution metrics. */
+  async getDisputeStats(query: {
+    from?: string;
+    to?: string;
+  }): Promise<AdminDisputeStatsResponseDto> {
+    return this.disputeRepository.getStats(
+      resolveDateRange(query.from, query.to),
+      new Date(),
+    );
   }
 
   /** Returns the complete dispute context for the admin detail view. */

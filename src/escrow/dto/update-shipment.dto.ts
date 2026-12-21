@@ -5,6 +5,8 @@ import {
   MinLength,
   Matches,
   IsOptional,
+  IsArray,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -50,4 +52,17 @@ export class UpdateShipmentDto {
   })
   @Transform(({ value }: { value: string }) => value?.trim() || undefined)
   carrier?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Array of proof of shipment URLs (up to 3) from the evidence bucket. ' +
+      'URLs must be from the configured evidence storage.',
+    type: [String],
+    example: ['https://storage.example.com/proof-1.jpg'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3, { message: 'Maximum 3 proof URLs allowed' })
+  @IsString({ each: true })
+  proofUrls?: string[];
 }

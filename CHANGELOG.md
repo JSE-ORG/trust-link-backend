@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Vendor-private escrow notes via `PATCH /escrow/:id/note`, returned only in vendor escrow listings and CSV exports.
+- Admin dispute sorting by escrow amount, minimum amount filtering, and per-item `ageHours`.
+- `GET /admin/disputes/stats` with status counts, open-dispute age percentiles, recent resolution time, and outcome totals.
+- Daily admin email summaries for OPEN disputes older than `DISPUTE_ESCALATION_HOURS` (default: 72).
 - Additional escrow and dispute lifecycle states for creation, cancellation, review, resolution, and abandonment.
 - Production Docker Compose profile with service health checks, restart policies, resource limits, and log rotation.
 - Optional `SEP10_SIGNING_SECRET` configuration for a dedicated, stable SEP-10 web-auth signing key.
@@ -40,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /escrow/:id/dispute/response` lets the party that did not open a dispute give their account once, while it is `OPEN` or `UNDER_REVIEW`. The response is returned by `GET /escrow/:id/dispute` and the admin dispute list, and the admin is emailed. Disputes now record who opened them (`openedByRole`).
 - Dispute message threads: `GET`/`POST /escrow/:id/dispute/messages` for the buyer and vendor, and `GET`/`POST /admin/disputes/:id/messages` for admins. Posting closes once the dispute is resolved. Other participants are emailed at most once per thread per 10 minutes.
 - Optional `SENDGRID_TEMPLATE_DISPUTE_RESPONSE` and `SENDGRID_TEMPLATE_DISPUTE_MESSAGE` configuration for the two new dispute emails.
+- `PATCH /escrow/:id/tracking` for vendors and admins to correct shipped tracking details up to three times, with buyer notifications and an audit history; `GET /escrow/:id/receipt` for printable receipts; and escrow response timestamps for auto-release, release and refund lifecycle events.
 
 ### Changed
 

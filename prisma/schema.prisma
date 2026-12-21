@@ -36,6 +36,8 @@ model Escrow {
   contractEscrowId       BigInt?        @unique
   itemName               String
   itemRef                String
+  itemDescription        String?
+  quantity               Int            @default(1)
   amount                 Decimal        @db.Decimal(18, 8)
   currency               String
   buyerAddress           String
@@ -43,6 +45,7 @@ model Escrow {
   state                  EscrowState    @default(CREATED)
   tags                   String[]       @default([])
   trackingId             String?
+  proofUrls              String[]       @default([])
   /// Logistics carrier for this escrow's tracking ID (e.g. "GIGL").
   /// Null on existing rows created before this column was added; callers
   /// treat null as the default carrier (GIGL).
@@ -60,10 +63,17 @@ model Escrow {
   disputeId              String?
   buyerContactEmail      String?
   buyerContactPhone      String?
+  vendorNote             String?        @db.VarChar(1000)
   cancelledAt            DateTime?
   fundedAt               DateTime?
   disputedAt             DateTime?
   completedAt            DateTime?
+  /// When the escrow was refunded to the buyer (#1402). Set in the same write
+  /// that moves the escrow to REFUNDED.
+  refundedAt             DateTime?
+  /// When the escrow was released to the vendor (#1402). Set in the same write
+  /// that moves the escrow to RELEASED.
+  releasedAt             DateTime?
   createdAt              DateTime       @default(now())
   updatedAt              DateTime       @updatedAt
   disputes               Dispute[]
@@ -107,6 +117,22 @@ model TrackingEvent {
 
   @@unique([escrowId, status, occurredAt])
   @@index([occurredAt])
+}
+
+/// Audit history for vendor corrections to a shipment tracking number (#1401).
+model EscrowTrackingCorrection {
+  id                 String   @id
+  escrowId           String
+  previousTrackingId String?
+  trackingId         String
+  previousCarrier    String?
+  carrier            String?
+  actorType          String
+  actorAddress       String?
+  createdAt          DateTime @default(now())
+  escrow             Escrow   @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+
+  @@index([escrowId, createdAt])
 }
 
 model EscrowEvent {
@@ -472,4 +498,15 @@ model BuyerPreferences {
   mutedNotifications  String[] @default([])
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
+}
+
+// Issue #1419 - Admin notes on escrows
+model AdminNote {
+  id            String   @id @default(cuid())
+  escrowId      String
+  adminAddress  String
+  note          String   @db.VarChar(2000)
+  createdAt     DateTime @default(now())
+
+  @@index([escrowId, createdAt])
 }

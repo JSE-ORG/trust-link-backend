@@ -40,6 +40,7 @@ export interface EscrowSchemaShape {
   vendorAddress: string;
   state: EscrowState;
   trackingId: string | null;
+  trackingCorrectionCount?: number;
   shippedAt?: Date | null;
   deliveredAt: Date | null;
   deliveryRecordedAt: Date | null;
@@ -52,6 +53,8 @@ export interface EscrowSchemaShape {
   fundedAt?: Date | null;
   disputedAt?: Date | null;
   completedAt?: Date | null;
+  refundedAt?: Date | null;
+  releasedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

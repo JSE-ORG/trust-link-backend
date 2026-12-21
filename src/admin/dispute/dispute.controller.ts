@@ -36,6 +36,8 @@ import { AdminAuditLogQueryDto } from './dto/admin-audit-log-query.dto';
 import { DisputeResponseDto } from '../../escrow/dto/dispute-response.dto';
 import { PostDisputeMessageDto } from '../../dispute/dto/post-dispute-message.dto';
 import { DisputeMessageResponseDto } from '../../dispute/dto/dispute-message-response.dto';
+import { AdminDisputeStatsQueryDto } from './dto/admin-dispute-stats-query.dto';
+import { AdminDisputeStatsResponseDto } from './dto/admin-dispute-stats-response.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -70,6 +72,23 @@ export class DisputeController {
     @Query() query: AdminDisputesQueryDto,
   ): ReturnType<DisputeService['getDisputes']> {
     return this.disputeService.getDisputes(query);
+  }
+
+  @ApiOperation({ summary: 'Get admin dispute workload statistics' })
+  @ApiResponse({
+    status: 200,
+    description: 'Database-aggregated dispute statistics returned.',
+    type: AdminDisputeStatsResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid date range.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('disputes/stats')
+  getDisputeStats(
+    @Query() query: AdminDisputeStatsQueryDto,
+  ): ReturnType<DisputeService['getDisputeStats']> {
+    return this.disputeService.getDisputeStats(query);
   }
 
   @ApiOperation({ summary: 'Get dispute detail (admin only)' })
