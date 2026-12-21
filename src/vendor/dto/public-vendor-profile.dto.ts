@@ -37,15 +37,21 @@ export class PublicVendorProfileDto {
   })
   verified!: boolean;
 
-  @ApiProperty({
-    description: 'Average rating from buyer reviews (0-5).',
-    example: 4.8,
+  @ApiPropertyOptional({
+    description:
+      'Timestamp until which the vendor is away and cannot accept new orders.',
+    nullable: true,
+    type: String,
+    format: 'date-time',
+    example: '2026-12-25T10:00:00.000Z',
   })
-  averageRating!: number;
+  awayUntil!: Date | null;
 
-  @ApiProperty({
-    description: 'Total number of reviews.',
-    example: 15,
+  @ApiPropertyOptional({
+    description: 'Message shown to buyers when the vendor is away.',
+    nullable: true,
+    example:
+      'On holiday until December 25. Orders will be shipped upon return.',
   })
   reviewCount!: number;
 

@@ -15,6 +15,7 @@ import {
   HttpStatus,
   Query,
   Headers,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -27,6 +28,7 @@ import {
 import type { Response as ExpressResponse } from 'express';
 import { isUUID } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
+import { ETagInterceptor } from '../common/interceptors/etag.interceptor';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../auth/auth-user';
 import { JwtGuard } from '../auth/guards/jwt.guard';
@@ -215,8 +217,10 @@ export class EscrowController {
   /**
    * Returns the public projection of an escrow by ID.
    * Sensitive fields (addresses, contact info) are excluded.
+   * With ?include=vendor, embeds the vendor's public profile.
    *
    * @param id - UUID of the escrow to retrieve
+   * @param include - Optional comma-separated list of relations to include (vendor)
    * @returns Public escrow data without internal identifiers
    * @throws NotFoundException if escrow does not exist
    */
@@ -241,10 +245,12 @@ export class EscrowController {
     type: ErrorResponseDto,
   })
   @Get(':id')
+  @UseInterceptors(ETagInterceptor)
   getEscrow(
     @Param('id', ParseUUIDPipe) id: string,
+    @Query('include') include?: string,
   ): ReturnType<EscrowService['getPublicEscrow']> {
-    return this.escrowService.getPublicEscrow(id);
+    return this.escrowService.getPublicEscrow(id, include);
   }
 
   /**
@@ -276,6 +282,7 @@ export class EscrowController {
     type: ErrorResponseDto,
   })
   @Get(':id/events')
+  @UseInterceptors(ETagInterceptor)
   @Throttle({ default: { limit: 100, ttl: THROTTLE_WINDOW_MS } })
   getEvents(
     @Param('id', ParseUUIDPipe) id: string,

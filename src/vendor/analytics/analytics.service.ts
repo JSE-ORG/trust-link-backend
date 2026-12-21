@@ -10,6 +10,8 @@ import {
   TopItemDto,
   TransactionStatsDto,
   ChannelMetricsDto,
+  SalesFunnelDto,
+  FunnelStepDto,
 } from './analytics-stats.dto';
 
 /** How many best-selling items the stats response lists (#1431). */
@@ -429,8 +431,12 @@ export class AnalyticsService {
       },
     };
 
+    // Build funnel with conversion rates
+    const funnel = this.buildFunnel(funnelCounts);
+
     const response: AnalyticsStatsResponse = {
       stats,
+      funnel,
       channels,
       lastUpdated: new Date().toISOString(),
     };

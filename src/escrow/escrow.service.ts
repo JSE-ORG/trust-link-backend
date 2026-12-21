@@ -31,7 +31,9 @@ import { EscrowRepository } from './escrow.repository';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
 import { sanitizeText } from '../common/sanitization/sanitize-text.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
+import { VendorAccountDetailsRepository } from '../vendor/vendor-account-details.repository';
 import { DisputeRepository } from '../dispute/dispute.repository';
+import { PrismaService } from '../prisma/prisma.service';
 import {
   encryptContact,
   isContactEncryptionConfigured,
@@ -127,12 +129,15 @@ export class EscrowService {
     private readonly notificationsService: NotificationsService,
     private readonly s3PresignService: S3PresignService,
     private readonly contractService: ContractService,
+    private readonly prisma: PrismaService,
     @Optional()
     private readonly logisticsRegistry?: LogisticsProviderRegistry,
     @Optional()
     private readonly cacheService?: CacheService,
     @Optional()
-    private readonly vendorProfileRepository?: VendorProfileRepository,
+    private readonly vendorProfileRepo?: VendorProfileRepository,
+    @Optional()
+    private readonly vendorAccountDetailsRepo?: VendorAccountDetailsRepository,
     @Optional()
     private readonly disputeRepository?: DisputeRepository,
     @Optional()
@@ -142,6 +147,8 @@ export class EscrowService {
     // #1377 — stored carrier checkpoints for the tracking history endpoint.
     @Optional()
     private readonly trackingEvents?: TrackingEventRepository,
+    @Optional()
+    private readonly catalogueRepository?: CatalogueRepository,
   ) {}
 
   /**
@@ -322,7 +329,36 @@ export class EscrowService {
     dto: CreateEscrowDto,
     vendorAddress: string,
   ): Promise<EscrowWithPaymentUrl> {
-    if (dto.amount <= 0) {
+    // Handle catalogue item if provided
+    let itemName = dto.itemName;
+    let amount = dto.amount;
+    let currency = dto.currency;
+
+    if (dto.catalogueItemId) {
+      const catalogueItem = await this.catalogueRepository?.findByIdPublic(
+        dto.catalogueItemId,
+      );
+      if (!catalogueItem) {
+        throw new BadRequestException(`Catalogue item ${dto.catalogueItemId} not found`);
+      }
+      if (catalogueItem.vendorAddress !== vendorAddress) {
+        throw new BadRequestException('Catalogue item does not belong to this vendor');
+      }
+      if (!catalogueItem.active) {
+        throw new BadRequestException('Catalogue item is not active');
+      }
+      itemName = catalogueItem.name;
+      amount = parseFloat(catalogueItem.price.toString());
+      currency = catalogueItem.currency;
+    }
+
+    if (!itemName || !amount || !currency) {
+      throw new BadRequestException(
+        'Either catalogueItemId or itemName, amount, and currency must be provided',
+      );
+    }
+
+    if (amount <= 0) {
       throw new BadRequestException('Amount must be positive');
     }
 
@@ -342,7 +378,25 @@ export class EscrowService {
 
     await this.ensureVendorProfile(vendorAddress);
 
-    const escrow = await this.escrowRepository.create(dto, vendorAddress);
+    // Check if vendor is in away mode
+    const vendorProfile = await this.vendorProfileRepository?.findById(
+      vendorAddress,
+    );
+    if (vendorProfile?.awayUntil && vendorProfile.awayUntil > new Date()) {
+      throw new ConflictException(
+        vendorProfile.awayMessage || 'Vendor is currently away and not accepting new orders',
+      );
+    }
+
+    // Create modified DTO with resolved values
+    const resolvedDto = {
+      ...dto,
+      itemName,
+      amount,
+      currency,
+    };
+
+    const escrow = await this.escrowRepository.create(resolvedDto, vendorAddress);
     return {
       ...escrow,
       paymentUrl: this.buildPaymentUrl(escrow.id),
@@ -512,21 +566,58 @@ export class EscrowService {
    *
    * @throws NotFoundException if the escrow does not exist.
    */
-  async getPublicEscrow(id: string): Promise<EscrowResponseDto> {
+  async getPublicEscrow(id: string, include?: string): Promise<EscrowResponseDto> {
     return this.traced(
       'get_public',
       {
         'trustlink.escrow.id': id,
       },
-      () => this.getPublicEscrowInternal(id),
+      () => this.getPublicEscrowInternal(id, include),
     );
   }
 
   private async getPublicEscrowInternal(
     id: string,
+    include?: string,
   ): Promise<EscrowResponseDto> {
     const escrow = await this.findById(id);
-    return this.toPublicEscrow(escrow);
+    const dto = this.toPublicEscrow(escrow);
+
+    // Handle ?include=vendor
+    if (include?.split(',').includes('vendor')) {
+      const { VendorReviewService } = await import(
+        '../vendor/vendor-review.service'
+      );
+      const reviewService = new VendorReviewService(this.prisma);
+
+      const [stats, accountDetails, { averageRating, reviewCount }] =
+        await Promise.all([
+          this.repository.getVendorPublicStats(escrow.vendorAddress),
+          this.vendorAccountDetailsRepo?.findByVendorAddress(
+            escrow.vendorAddress,
+          ),
+          reviewService.getVendorAverageRating(escrow.vendorAddress),
+        ]);
+
+      const vendor = await this.vendorProfileRepo.findByAddress(
+        escrow.vendorAddress,
+      );
+
+      if (vendor) {
+        dto.vendor = {
+          businessName: vendor.businessName,
+          description: vendor.description,
+          memberSince: vendor.createdAt,
+          completedEscrows: stats.completedEscrows,
+          disputeRate: stats.disputeRate,
+          verified: accountDetails?.verificationStatus === 'VERIFIED',
+          averageRating,
+          reviewCount,
+        };
+      }
+    }
+
+    return dto;
   }
 
   /**

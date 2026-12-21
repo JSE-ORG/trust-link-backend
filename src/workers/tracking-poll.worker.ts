@@ -19,6 +19,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { TrackingEventRepository } from '../escrow/tracking-event.repository';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 import { DEFAULT_DELAY_THRESHOLD_HOURS } from '../vendor/vendor.constants';
+import { WorkerStatusService } from './worker-status.service';
 import type {
   TrackingDetails,
   TrackingEvent,
@@ -95,6 +96,8 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
     // #1378 — per-vendor delayThresholdHours / notifyOnDelay.
     @Optional()
     private readonly vendorProfiles?: VendorProfileRepository,
+    @Optional()
+    private readonly workerStatus?: WorkerStatusService,
   ) {}
 
   /**
@@ -177,6 +180,7 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
       return;
     }
     this.running = true;
+    await this.workerStatus?.recordStart('tracking-poll');
     const startTime = Date.now();
     let outcome: 'success' | 'error' = 'success';
 
@@ -195,6 +199,8 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
   }
 
   private async runCycle(): Promise<void> {
+    let processedCount = 0;
+    let hasError = false;
     try {
       // #960 — The repository excludes unmapped escrows (no contractEscrowId)
       // in-query and caps the result set, so no carrier call is wasted and the
@@ -202,6 +208,8 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
       const shipments = await this.escrowRepository.findShippedWithTracking(
         TRACKING_POLL_BATCH_SIZE,
       );
+
+      processedCount = shipments.length;
 
       await this.runWithConcurrency(
         shipments,
@@ -219,6 +227,7 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
           ),
       );
     } catch (error) {
+      hasError = true;
       this.logger.error(
         JSON.stringify({
           msg: 'tracking_poll.worker_failed',
@@ -228,6 +237,12 @@ export class TrackingPollWorker implements OnModuleInit, OnApplicationShutdown {
         error instanceof Error ? error.stack : undefined,
       );
     }
+
+    await this.workerStatus?.recordFinish(
+      'tracking-poll',
+      hasError ? 'error' : 'success',
+      processedCount,
+    );
   }
 
   /**

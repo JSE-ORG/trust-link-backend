@@ -39,9 +39,8 @@ import { UpdateVendorVerificationDto } from './dto/update-vendor-verification.dt
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../../auth/auth-user';
-import { TopVendorsQueryDto } from './dto/top-vendors-query.dto';
-import { TopVendorResponseDto } from './dto/top-vendor-response.dto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { HideReviewDto } from './dto/hide-review.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -381,6 +380,128 @@ export class AdminVendorsController {
       query?.interval ?? 'day',
       hasRange ? { from: query.from!, to: query.to! } : undefined,
     );
+  }
+
+  /**
+   * Hides a vendor review from public display (#1416).
+   * Sets hiddenAt timestamp and stores the reason. Hidden reviews are excluded
+   * from the public list and average rating calculation.
+   *
+   * @param id Review ID to hide
+   * @param dto Hide reason (required)
+   * @param admin Authenticated admin performing the action
+   * @returns Updated review record
+   * @throws NotFoundException if review does not exist
+   * @throws BadRequestException if review is already hidden
+   * @throws UnauthorizedException if authentication token is missing or invalid
+   * @throws ForbiddenException if caller is not an admin
+   */
+  @ApiOperation({ summary: 'Hide a vendor review (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Review hidden successfully.',
+  })
+  @ApiResponse({ status: 400, description: 'Review already hidden.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Review not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Post('reviews/:id/hide')
+  async hideReview(
+    @Param('id') id: string,
+    @Body() dto: HideReviewDto,
+    @CurrentUser() admin: AuthUser,
+  ) {
+    const review = await this.prisma.vendorReview.findUnique({
+      where: { id },
+    });
+
+    if (!review) {
+      throw new NotFoundException('Review not found');
+    }
+
+    if (review.hiddenAt) {
+      throw new BadRequestException('Review is already hidden');
+    }
+
+    const updated = await this.prisma.vendorReview.update({
+      where: { id },
+      data: {
+        hiddenAt: new Date(),
+        hiddenReason: dto.reason,
+      },
+    });
+
+    await this.auditLogService.append({
+      action: 'REVIEW_HIDDEN',
+      adminAddress: admin.address,
+      entityType: 'review',
+      entityId: id,
+      details: { reason: dto.reason },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Restores a hidden vendor review (#1416).
+   * Clears hiddenAt and hiddenReason, making the review visible in the public
+   * list and included in average rating calculations.
+   *
+   * @param id Review ID to restore
+   * @param admin Authenticated admin performing the action
+   * @returns Updated review record
+   * @throws NotFoundException if review does not exist
+   * @throws BadRequestException if review is not currently hidden
+   * @throws UnauthorizedException if authentication token is missing or invalid
+   * @throws ForbiddenException if caller is not an admin
+   */
+  @ApiOperation({ summary: 'Restore a hidden vendor review (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Review restored successfully.',
+  })
+  @ApiResponse({ status: 400, description: 'Review is not hidden.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Review not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Post('reviews/:id/restore')
+  async restoreReview(
+    @Param('id') id: string,
+    @CurrentUser() admin: AuthUser,
+  ) {
+    const review = await this.prisma.vendorReview.findUnique({
+      where: { id },
+    });
+
+    if (!review) {
+      throw new NotFoundException('Review not found');
+    }
+
+    if (!review.hiddenAt) {
+      throw new BadRequestException('Review is not hidden');
+    }
+
+    const updated = await this.prisma.vendorReview.update({
+      where: { id },
+      data: {
+        hiddenAt: null,
+        hiddenReason: null,
+      },
+    });
+
+    await this.auditLogService.append({
+      action: 'REVIEW_RESTORED',
+      adminAddress: admin.address,
+      entityType: 'review',
+      entityId: id,
+      details: {},
+    });
+
+    return updated;
   }
 
   private async requireVendor(address: string): Promise<void> {
