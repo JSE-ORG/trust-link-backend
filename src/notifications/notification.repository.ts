@@ -37,6 +37,14 @@ export type AdminNotificationItem = {
   lastResponseCode: number | null;
 };
 
+export type EscrowTimelineNotification = {
+  id: string;
+  type: string;
+  channel: string;
+  status: NotificationStatus;
+  createdAt: Date;
+};
+
 export type RetryNotification = {
   id: string;
   status: NotificationStatus;
@@ -268,6 +276,26 @@ export class NotificationRepository {
       message: row.message,
       escrow: toEscrowRecord(row.escrow),
     };
+  }
+
+  /**
+   * Returns notification metadata for one escrow's timeline, oldest first.
+   * Deliberately excludes recipientAddress, message, and lastError.
+   */
+  findByEscrowForTimeline(
+    escrowId: string,
+  ): Promise<EscrowTimelineNotification[]> {
+    return this.prisma.notification.findMany({
+      where: { escrowId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        type: true,
+        channel: true,
+        status: true,
+        createdAt: true,
+      },
+    });
   }
 
   /**

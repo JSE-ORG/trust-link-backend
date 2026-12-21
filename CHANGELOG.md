@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Buyer escrow listing (`GET /buyer/escrows`) and buyer CSV export (`GET /buyer/escrows/export`).
 - Escrow list filters (`vendorAddress`, multi-state comma-separated filtering) and CSV export across vendor, buyer, and admin escrow endpoints.
 - Dedicated admin escrow routes (`GET /admin/escrows`, `GET /admin/escrows/:id`, and `GET /admin/escrows/export`) with UUID parameter validation, search, and sorting.
+- Admin escrow timeline route (`GET /admin/escrows/:id/timeline`) returning state events, notifications (type, channel, status), dispute opened/resolved markers, and audit log entries ordered oldest first without buyer contact details.
 - Admin vendor detail route (`GET /admin/vendors/:address`) with profile, notification preferences, and escrow counts.
 - Admin vendor CSV export (`GET /admin/vendors/export`) using the vendor list filters and spreadsheet-safe cell escaping.
 - Admin DLQ CSV export (`GET /admin/dlq/export`) with list filters and an audit-log entry for each export.
