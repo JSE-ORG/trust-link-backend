@@ -425,16 +425,22 @@ export class EscrowRepository {
     id: string,
     trackingId: string,
     carrier: string | null = null,
-    actor?: EscrowActor,
-  ): Promise<EscrowRecord> {
-    const existing = await this.findById(id);
-    const result = await this.prisma.escrow.update({
-      where: { id },
-      data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date() },
+    proofUrls: string[] = [],
+  ): Promise<{ changed: boolean; record?: EscrowRecord }> {
+    const result = await this.prisma.escrow.updateMany({
+      where: { id, state: 'FUNDED' },
+      data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date(), proofUrls },
     });
     await this.writeEvent(id, existing?.state ?? null, 'SHIPPED', actor);
     await this.invalidate(id);
-    return toEscrowRecord(result);
+
+    if (result.count === 0) {
+      const current = await this.findById(id);
+      return { changed: false, record: current };
+    }
+
+    const updated = await this.findById(id);
+    return { changed: true, record: updated };
   }
 
   /**
@@ -704,10 +710,12 @@ export class EscrowRepository {
    * Transitions the escrow to CANCELLED, records the cancellation timestamp,
    * and invalidates the cache.
    */
-  async markCancelled(id: string, actor?: EscrowActor): Promise<EscrowRecord> {
-    const existing = await this.findById(id);
-    const result = await this.prisma.escrow.update({
-      where: { id },
+  async markCancelled(
+    id: string,
+    expectedState: string = 'FUNDED',
+  ): Promise<{ changed: boolean; record?: EscrowRecord }> {
+    const result = await this.prisma.escrow.updateMany({
+      where: { id, state: expectedState },
       data: {
         state: 'CANCELLED',
         cancelledAt: new Date(),
@@ -715,7 +723,14 @@ export class EscrowRepository {
     });
     await this.writeEvent(id, existing?.state ?? null, 'CANCELLED', actor);
     await this.invalidate(id);
-    return toEscrowRecord(result);
+
+    if (result.count === 0) {
+      const current = await this.findById(id);
+      return { changed: false, record: current };
+    }
+
+    const updated = await this.findById(id);
+    return { changed: true, record: updated };
   }
 
   /**
