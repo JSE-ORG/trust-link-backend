@@ -469,3 +469,14 @@ model BuyerPreferences {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 }
+
+// Issue #1419 - Admin notes on escrows
+model AdminNote {
+  id            String   @id @default(cuid())
+  escrowId      String
+  adminAddress  String
+  note          String   @db.VarChar(2000)
+  createdAt     DateTime @default(now())
+
+  @@index([escrowId, createdAt])
+}
