@@ -17,7 +17,9 @@ describe('PublicVendorController (#1153)', () => {
 
   const validAddress =
     'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
-  const invalidAddress = 'not-a-valid-stellar-address';
+  // Neither a Stellar address nor a handle (#1425 lets handle-shaped values
+  // through to the handle lookup, so this must use characters a handle cannot).
+  const invalidAddress = 'Not Valid!';
   const unknownAddress =
     'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
 

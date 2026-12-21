@@ -86,6 +86,10 @@ export interface VendorProfileRecord {
   email: string | null;
   phone: string | null;
   description: string | null;
+  /** Public handle (#1425). Optional here so fixtures that predate it still type-check. */
+  handle?: string | null;
+  /** When the handle was last set or changed (#1425). */
+  handleChangedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
