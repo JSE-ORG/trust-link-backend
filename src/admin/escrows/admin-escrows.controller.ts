@@ -27,9 +27,7 @@ import { AdminEscrowTrackingService } from './admin-escrow-tracking.service';
 import { AdminGuard } from '../guards/admin.guard';
 import { AdminEscrowsService } from './admin-escrows.service';
 import { AdminEscrowsQueryDto } from './dto/admin-escrows-query.dto';
-import { CreateAdminNoteDto } from './dto/create-admin-note.dto';
-import { AdminNoteResponseDto } from './dto/admin-note-response.dto';
-import { PrismaService } from '../../prisma/prisma.service';
+import { EscrowTimelineEntryDto } from './dto/escrow-timeline-entry.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -106,6 +104,37 @@ export class AdminEscrowsController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ): ReturnType<AdminEscrowsService['get']> {
     return this.adminEscrows.get(id);
+  }
+
+  /**
+   * Returns a unified oldest-first timeline for a single escrow combining
+   * state transitions, notifications, dispute open/resolution milestones, and
+   * admin audit log entries without buyer contact details.
+   *
+   * @param id Unique identifier of the escrow.
+   * @returns Chronological timeline entries, oldest first.
+   * @throws BadRequestException if id is not a valid UUID.
+   * @throws NotFoundException if the escrow is not found.
+   * @throws UnauthorizedException if authentication token is missing or invalid.
+   * @throws ForbiddenException if caller is not an admin.
+   */
+  @ApiOperation({ summary: 'Get timeline for one escrow (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Chronological escrow timeline, oldest first.',
+    type: [EscrowTimelineEntryDto],
+  })
+  @ApiResponse({ status: 400, description: 'Invalid escrow id.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Escrow not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('escrows/:id/timeline')
+  async getTimeline(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): ReturnType<AdminEscrowsService['getTimeline']> {
+    return this.adminEscrows.getTimeline(id);
   }
 
   /**

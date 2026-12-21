@@ -312,4 +312,88 @@ describe('NotificationRepository', () => {
       expect(result.data[0].createdAt).toEqual(atUpperBound);
     });
   });
+
+  describe('findByEscrowForTimeline()', () => {
+    it('returns only metadata ordered oldest first for the given escrow', async () => {
+      await ensureVendors(prisma, 'vendor-other-tl');
+      const otherEscrow = await prisma.escrow.create({
+        data: {
+          itemName: 'Other Timeline Widget',
+          itemRef: 'REF-TL-OTHER',
+          amount: 25,
+          currency: 'USDC',
+          buyerAddress: 'buyer-other-tl',
+          vendorAddress: 'vendor-other-tl',
+        },
+      });
+
+      const first = new Date('2026-05-01T10:00:00.000Z');
+      const second = new Date('2026-05-01T11:00:00.000Z');
+      await prisma.notification.create({
+        data: {
+          ...base,
+          escrowId,
+          type: 'SHIPPED',
+          channel: 'SMS',
+          status: 'SENT',
+          recipientAddress: 'buyer@private.test',
+          message: 'Private SMS body',
+          lastError: 'internal error',
+          createdAt: second,
+        },
+      });
+      await prisma.notification.create({
+        data: {
+          ...base,
+          escrowId,
+          type: 'FUNDED',
+          channel: 'EMAIL',
+          status: 'FAILED',
+          recipientAddress: 'buyer@private.test',
+          message: 'Private email body',
+          createdAt: first,
+        },
+      });
+      await prisma.notification.create({
+        data: {
+          ...base,
+          escrowId: otherEscrow.id,
+          type: 'FUNDED',
+          channel: 'EMAIL',
+          status: 'SENT',
+          createdAt: first,
+        },
+      });
+
+      const rows = await repo.findByEscrowForTimeline(escrowId);
+
+      expect(rows).toHaveLength(2);
+      expect(
+        rows.map((r) => ({
+          type: r.type,
+          channel: r.channel,
+          status: r.status,
+          createdAt: r.createdAt,
+        })),
+      ).toEqual([
+        {
+          type: 'FUNDED',
+          channel: 'EMAIL',
+          status: 'FAILED',
+          createdAt: first,
+        },
+        {
+          type: 'SHIPPED',
+          channel: 'SMS',
+          status: 'SENT',
+          createdAt: second,
+        },
+      ]);
+      for (const row of rows as Array<Record<string, unknown>>) {
+        expect(row.recipientAddress).toBeUndefined();
+        expect(row.message).toBeUndefined();
+        expect(row.lastError).toBeUndefined();
+      }
+    });
+  });
 });
