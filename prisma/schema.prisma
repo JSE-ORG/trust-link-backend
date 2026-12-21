@@ -72,6 +72,7 @@ model Escrow {
   events                 EscrowEvent[]
   webhookDeliveries      VendorWebhookDelivery[]
   reviews                VendorReview[]
+  trackingEvents         TrackingEvent[]
 
   @@unique([vendorAddress, itemRef])
   @@index([vendorAddress, createdAt])
