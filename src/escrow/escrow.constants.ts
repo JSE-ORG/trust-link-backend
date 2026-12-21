@@ -32,3 +32,6 @@ export const UNSHIPPED_FUNDED_REMINDER_HOURS = 24;
 
 /** Maximum rows returned by `GET /vendor/escrows/export`. */
 export const ESCROW_EXPORT_MAX_ROWS = 10_000;
+
+/** Maximum times a vendor may correct a shipment tracking number (#1401). */
+export const MAX_TRACKING_CORRECTIONS = 3;

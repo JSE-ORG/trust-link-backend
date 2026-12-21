@@ -127,6 +127,7 @@ const TEMPLATE_ID_CONFIG_KEYS: Record<
  */
 interface DispatchOptions {
   paymentUrl?: string;
+  trackingCorrection?: boolean;
   /** ISO 639-1 language used for vendor-facing message text (#1391). */
   language?: string;
 }
@@ -393,6 +394,13 @@ export class NotificationsService implements OnModuleInit {
    */
   notifyShipped(escrow: EscrowRecord): Promise<void> {
     return this.dispatchToBuyer('SHIPPED', escrow);
+  }
+
+  /** Sends the buyer the corrected tracking number over their saved channels. */
+  notifyTrackingCorrection(escrow: EscrowRecord): Promise<void> {
+    return this.dispatchToBuyer('SHIPPED', escrow, {
+      trackingCorrection: true,
+    });
   }
 
   /**
@@ -949,6 +957,13 @@ export class NotificationsService implements OnModuleInit {
             // #1391 — lets a single per-type template render localized copy.
             language: options?.language ?? 'en',
             ...(options?.paymentUrl ? { paymentUrl: options.paymentUrl } : {}),
+            ...(options?.trackingCorrection
+              ? {
+                  trackingCorrection: true,
+                  trackingId: escrow.trackingId,
+                  carrier: escrow.carrier,
+                }
+              : {}),
           },
           headers: { 'X-Request-ID': requestId },
         });
@@ -986,7 +1001,7 @@ export class NotificationsService implements OnModuleInit {
       type,
       channel: 'EMAIL',
       recipientAddress,
-      message: `${type}: ${escrow.itemName}`,
+      message: this.notificationMessage(type, escrow, options),
       providerMessageId,
       attemptCount,
       lastResponseCode,
@@ -1061,7 +1076,7 @@ export class NotificationsService implements OnModuleInit {
       type,
       channel: 'SMS',
       recipientAddress,
-      message: formatSmsMessage(type, escrow.itemName),
+      message: this.notificationMessage(type, escrow, options),
       providerMessageId,
       attemptCount,
       lastResponseCode,
@@ -1078,6 +1093,12 @@ export class NotificationsService implements OnModuleInit {
     escrow: EscrowRecord,
     options?: DispatchOptions,
   ): string {
+    if (options?.trackingCorrection) {
+      const tracking = escrow.trackingId ?? '';
+      const message = `Your shipment tracking number was updated: ${tracking}`;
+      return message.length > 160 ? `${message.slice(0, 157)}...` : message;
+    }
+
     const language = (options?.language ?? 'en').toLowerCase();
     const template = SMS_BODIES[language]?.[type];
 
@@ -1093,6 +1114,17 @@ export class NotificationsService implements OnModuleInit {
     }
     const label = PAY_LINK_LABELS[language] ?? 'Pay here:';
     return `${body} ${label} ${options.paymentUrl}`;
+  }
+
+  private notificationMessage(
+    type: NotificationType,
+    escrow: EscrowRecord,
+    options?: DispatchOptions,
+  ): string {
+    if (options?.trackingCorrection) {
+      return `Tracking number updated: ${escrow.trackingId ?? ''}`;
+    }
+    return `${type}: ${escrow.itemName}`;
   }
 
   /** Resolves after `ms` milliseconds. Extracted for test spying. */
