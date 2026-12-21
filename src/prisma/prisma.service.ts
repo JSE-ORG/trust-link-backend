@@ -58,6 +58,7 @@ export interface EscrowRecord {
   vendorAddress: string;
   state: EscrowState;
   trackingId: string | null;
+  trackingCorrectionCount?: number;
   /// Logistics carrier (e.g. "GIGL"); null means the default carrier.
   carrier: string | null;
   trackingCheckedAt?: Date | null;

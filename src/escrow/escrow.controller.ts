@@ -57,6 +57,9 @@ import { PostDisputeMessageDto } from '../dispute/dto/post-dispute-message.dto';
 import { DisputeMessageResponseDto } from '../dispute/dto/dispute-message-response.dto';
 import { DuplicateEscrowDto } from './dto/duplicate-escrow.dto';
 import { CreateReviewDto } from './dto/create-review.dto';
+import { EscrowReceiptDto } from './dto/escrow-receipt.dto';
+import { EscrowReceiptQueryDto } from './dto/escrow-receipt-query.dto';
+import { renderEscrowReceiptHtml } from './escrow-receipt';
 
 @ApiTags('Escrow')
 @Controller('escrow')
@@ -488,6 +491,64 @@ export class EscrowController {
   }
 
   /**
+   * Corrects tracking details on a shipped escrow. Only its vendor or an
+   * administrator may make at most three corrections.
+   */
+  @ApiOperation({
+    summary: 'Correct tracking details for a shipped escrow',
+  })
+  @ApiOkResponse({
+    description: 'Tracking details updated and the buyer notified.',
+    type: EscrowResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the escrow vendor or an admin.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Conflict — escrow is not shipped or correction limit reached.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Patch(':id/tracking')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  async correctTrackingNumber(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateShipmentDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<EscrowService['correctTrackingNumber']> {
+    const result = await this.escrowService.correctTrackingNumber(
+      id,
+      user.address,
+      dto.trackingId,
+      user.role === 'admin',
+      dto.carrier,
+    );
+    await this.recordAdminEscrowAction('escrow.correct_tracking', id, user);
+    return result;
+  }
+
+  /**
    * Cancel a FUNDED escrow. Only the buyer, vendor, or admin may call this endpoint.
    *
    * Precondition: escrow must be in FUNDED state.
@@ -890,6 +951,88 @@ export class EscrowController {
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.send(qrBuffer);
+  }
+
+  /**
+   * Proof of purchase for a settled escrow (#1405). Returns JSON by default,
+   * or a printable HTML page built from the same data with `?format=html`.
+   * Only the buyer, the vendor or an admin may read it.
+   *
+   * @param id - UUID of the escrow
+   * @param query - Optional `format`: `json` (default) or `html`
+   * @param user - Authenticated buyer, vendor or admin
+   * @returns The receipt as JSON, or as an HTML page when `format=html`
+   * @throws ForbiddenException if the caller is not the buyer, the vendor or an admin
+   * @throws ConflictException if the escrow is not COMPLETED, RELEASED or REFUNDED
+   * @throws NotFoundException if the escrow does not exist
+   * @authentication Requires valid SEP-10 JWT (buyer, vendor or admin)
+   * @rateLimit 30 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: 'Get a proof-of-purchase receipt for a settled escrow',
+  })
+  @ApiOkResponse({
+    description:
+      'Receipt returned as JSON, or as a printable HTML page when format=html.',
+    type: EscrowReceiptDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error, such as an unknown format.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the buyer, vendor or an admin.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Conflict — escrow is not COMPLETED, RELEASED or REFUNDED, so no receipt exists yet.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Internal server error.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Get(':id/receipt')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
+  async getReceipt(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: EscrowReceiptQueryDto,
+    @CurrentUser() user: AuthUser,
+    @Response({ passthrough: true }) res: ExpressResponse,
+  ): Promise<EscrowReceiptDto | string> {
+    const receipt = await this.escrowService.getReceipt(
+      id,
+      user.address,
+      user.role === 'admin',
+    );
+    if (query.format === 'html') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, no-store');
+      return renderEscrowReceiptHtml(receipt);
+    }
+    return receipt;
   }
 
   /**

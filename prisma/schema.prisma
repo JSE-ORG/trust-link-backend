@@ -43,6 +43,7 @@ model Escrow {
   state                  EscrowState    @default(CREATED)
   tags                   String[]       @default([])
   trackingId             String?
+  trackingCorrectionCount Int            @default(0)
   /// Logistics carrier for this escrow's tracking ID (e.g. "GIGL").
   /// Null on existing rows created before this column was added; callers
   /// treat null as the default carrier (GIGL).
@@ -78,6 +79,7 @@ model Escrow {
   events                 EscrowEvent[]
   webhookDeliveries      VendorWebhookDelivery[]
   reviews                VendorReview[]
+  trackingCorrections    EscrowTrackingCorrection[]
   trackingEvents         TrackingEvent[]
 
   @@unique([vendorAddress, itemRef])
@@ -113,6 +115,22 @@ model TrackingEvent {
 
   @@unique([escrowId, status, occurredAt])
   @@index([occurredAt])
+}
+
+/// Audit history for vendor corrections to a shipment tracking number (#1401).
+model EscrowTrackingCorrection {
+  id                 String   @id
+  escrowId           String
+  previousTrackingId String?
+  trackingId         String
+  previousCarrier    String?
+  carrier            String?
+  actorType          String
+  actorAddress       String?
+  createdAt          DateTime @default(now())
+  escrow             Escrow   @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+
+  @@index([escrowId, createdAt])
 }
 
 model EscrowEvent {
