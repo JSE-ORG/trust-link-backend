@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Vendor-private escrow notes via `PATCH /escrow/:id/note`, returned only in vendor escrow listings and CSV exports.
+- Admin dispute sorting by escrow amount, minimum amount filtering, and per-item `ageHours`.
+- `GET /admin/disputes/stats` with status counts, open-dispute age percentiles, recent resolution time, and outcome totals.
+- Daily admin email summaries for OPEN disputes older than `DISPUTE_ESCALATION_HOURS` (default: 72).
 - Additional escrow and dispute lifecycle states for creation, cancellation, review, resolution, and abandonment.
 - Production Docker Compose profile with service health checks, restart policies, resource limits, and log rotation.
 - Optional `SEP10_SIGNING_SECRET` configuration for a dedicated, stable SEP-10 web-auth signing key.

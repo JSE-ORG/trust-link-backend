@@ -20,6 +20,7 @@ import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 import { VendorAccountDetailsService } from '../vendor/vendor-account-details.service';
 import { DEFAULT_NOTIFICATION_CHANNELS } from '../vendor/vendor.constants';
 import { VendorWebhookService } from '../vendor-webhooks/vendor-webhook.service';
+import type { StaleOpenDispute } from '../dispute/dispute.repository';
 
 interface SendGridClient {
   send(message: Record<string, unknown>): Promise<unknown>;
@@ -481,6 +482,52 @@ export class NotificationsService implements OnModuleInit {
       return;
     }
     return this.dispatchEmail('DISPUTE_RESPONSE', escrow, adminEmail);
+  }
+
+  /** Emails admins one ordered summary of disputes that need attention. */
+  async notifyStaleDisputesAdmin(
+    disputes: readonly StaleOpenDispute[],
+    now = new Date(),
+  ): Promise<void> {
+    if (disputes.length === 0) {
+      return;
+    }
+
+    const adminEmail = this.adminNotificationEmail();
+    if (!adminEmail) {
+      this.logger.warn(
+        'ADMIN_NOTIFICATION_EMAIL is not configured — skipping stale dispute summary',
+      );
+      return;
+    }
+
+    const fromEmail = this.config?.get<string>('SENDGRID_FROM_EMAIL');
+    if (!fromEmail || this.sendGrid === noopSendGrid) {
+      this.logger.warn(
+        'SendGrid is not configured — skipping stale dispute summary',
+      );
+      return;
+    }
+
+    const lines = [...disputes]
+      .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+      .map((dispute) => {
+        const ageHours = Math.max(
+          0,
+          (now.getTime() - dispute.createdAt.getTime()) / 3_600_000,
+        );
+        return (
+          `Escrow ${dispute.escrowId} | Amount: ${dispute.amount} ${dispute.currency}` +
+          ` | Age: ${ageHours.toFixed(2)} hours | Reason: ${dispute.reason}`
+        );
+      });
+
+    await this.sendGrid.send({
+      to: adminEmail,
+      from: fromEmail,
+      subject: 'Stale disputes require attention',
+      text: `Open disputes requiring attention:\n\n${lines.join('\n')}`,
+    });
   }
 
   /**

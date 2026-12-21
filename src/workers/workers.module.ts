@@ -7,6 +7,7 @@ import { VendorModule } from '../vendor/vendor.module';
 import { AutoReleaseWorker } from './auto-release.worker';
 import { TrackingPollWorker } from './tracking-poll.worker';
 import { TrackingHistoryRetentionService } from './tracking-history-retention.service';
+import { DisputeEscalationWorker } from './dispute-escalation.worker';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { TrackingHistoryRetentionService } from './tracking-history-retention.se
     AutoReleaseWorker,
     TrackingPollWorker,
     TrackingHistoryRetentionService,
+    DisputeEscalationWorker,
   ],
   exports: [AutoReleaseWorker, TrackingPollWorker],
 })

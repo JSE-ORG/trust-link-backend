@@ -29,6 +29,7 @@ import { EVIDENCE_FILE_EXTENSIONS } from './dto/evidence-upload-query.dto';
 import { S3PresignService } from '../common/services/s3-presign.service';
 import { EscrowRepository } from './escrow.repository';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
+import { sanitizeText } from '../common/sanitization/sanitize-text.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
 import { DisputeRepository } from '../dispute/dispute.repository';
 import {
@@ -603,6 +604,7 @@ export class EscrowService {
               tags: query.tags,
             },
           ),
+          true,
         ),
     );
   }
@@ -641,6 +643,25 @@ export class EscrowService {
           ),
         ),
     );
+  }
+
+  /** Sets or clears a note visible only to the vendor that owns the escrow. */
+  async updateVendorNote(
+    id: string,
+    vendorAddress: string,
+    vendorNote: string | null,
+  ): Promise<EscrowRecord> {
+    const escrow = await this.findById(id);
+    if (escrow.vendorAddress !== vendorAddress) {
+      throw new ForbiddenException(
+        'Only the escrow vendor can update its note',
+      );
+    }
+    const note =
+      typeof vendorNote === 'string' && vendorNote.trim()
+        ? sanitizeText(vendorNote, 1000) || null
+        : null;
+    return this.escrowRepository.updateVendorNote(id, note);
   }
 
   /** Returns state counts and currency totals for the authenticated buyer. */
@@ -724,6 +745,7 @@ export class EscrowService {
       page: number,
       limit: number,
     ) => Promise<VendorEscrowsResult>,
+    includeVendorNote = false,
   ): Promise<EscrowListPage> {
     const sort = query.sort ?? 'date';
     const order = query.order ?? 'desc';
@@ -733,7 +755,12 @@ export class EscrowService {
     const { data, total } = await fetch(sort, order, page, limit);
 
     return buildPaginatedEnvelope(
-      data.map((escrow) => this.toSummary(escrow)),
+      data.map((escrow) => ({
+        ...this.toSummary(escrow),
+        ...(includeVendorNote
+          ? { vendorNote: escrow.vendorNote ?? null }
+          : {}),
+      })),
       total,
       page,
       limit,

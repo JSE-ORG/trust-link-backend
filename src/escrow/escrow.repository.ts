@@ -329,6 +329,19 @@ export class EscrowRepository {
     return toEscrowRecord(result);
   }
 
+  /** Stores a vendor-only note and invalidates the cached escrow record. */
+  async updateVendorNote(
+    id: string,
+    vendorNote: string | null,
+  ): Promise<EscrowRecord> {
+    const result = await this.prisma.escrow.update({
+      where: { id },
+      data: { vendorNote },
+    });
+    await this.invalidate(id);
+    return toEscrowRecord(result);
+  }
+
   /**
    * Returns a paginated, sorted slice of escrows for the given vendor.
    * Sorts by date or amount; returns the total count before slicing.

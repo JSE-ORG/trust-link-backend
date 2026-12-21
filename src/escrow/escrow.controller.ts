@@ -35,6 +35,7 @@ import { UpdateShipmentDto } from './dto/update-shipment.dto';
 import { OpenDisputeDto } from './dto/open-dispute.dto';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
 import { UpdateTagsDto } from './dto/update-tags.dto';
+import { UpdateVendorNoteDto } from './dto/update-vendor-note.dto';
 import { EscrowService } from './escrow.service';
 import { BuyerDisputeService } from './buyer-dispute.service';
 import {
@@ -822,6 +823,44 @@ export class EscrowController {
       dto.tags,
     );
     return this.escrowService.toPublicEscrow(updated);
+  }
+
+  @ApiOperation({
+    summary: "Set or clear the authenticated vendor's private escrow note",
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Private vendor note updated.',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        vendorNote: { type: 'string', nullable: true, maxLength: 1000 },
+      },
+    },
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Only the escrow vendor can update its note.',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid note value.' })
+  @ApiResponse({ status: 404, description: 'Escrow not found.' })
+  @ApiBearerAuth()
+  @Patch(':id/note')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  async updateVendorNote(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateVendorNoteDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<{ id: string; vendorNote: string | null }> {
+    const updated = await this.escrowService.updateVendorNote(
+      id,
+      user.address,
+      dto.vendorNote,
+    );
+    return { id: updated.id, vendorNote: updated.vendorNote ?? null };
   }
 
   /**

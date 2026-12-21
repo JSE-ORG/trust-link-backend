@@ -1,0 +1,2 @@
+ALTER TABLE "Escrow"
+ADD COLUMN "vendorNote" VARCHAR(1000);
