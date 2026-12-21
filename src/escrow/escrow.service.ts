@@ -1029,7 +1029,15 @@ export class EscrowService {
       );
     }
 
-    const cancelled = await this.escrowRepository.markCancelled(escrowId);
+    const result = await this.escrowRepository.markCancelled(escrowId, 'FUNDED');
+    if (!result.changed) {
+      const current = result.record!;
+      throw new ConflictException(
+        `Cannot cancel escrow in ${current.state} state. Only FUNDED escrows can be cancelled.`,
+      );
+    }
+
+    const cancelled = result.record!;
     this.notificationsService
       .notifyCancelled(cancelled)
       .catch((err) => this.logger.error('notifyCancelled failed', err));
@@ -1103,7 +1111,14 @@ export class EscrowService {
       this.logger.log(
         `Escrow ${escrowId} has no contractEscrowId; skipping the on-chain cancellation check`,
       );
-      const cancelled = await this.escrowRepository.markCancelled(escrowId);
+      const result = await this.escrowRepository.markCancelled(escrowId, 'CREATED');
+      if (!result.changed) {
+        const current = result.record!;
+        throw new ConflictException(
+          `Cannot cancel escrow in ${current.state} state. Only CREATED (pending) escrows can be cancelled.`,
+        );
+      }
+      const cancelled = result.record!;
       this.notificationsService
         .notifyCancelled(cancelled)
         .catch((err) => this.logger.error('notifyCancelled failed', err));
@@ -1134,7 +1149,15 @@ export class EscrowService {
       );
     }
 
-    const cancelled = await this.escrowRepository.markCancelled(escrowId);
+    const result = await this.escrowRepository.markCancelled(escrowId, 'CREATED');
+    if (!result.changed) {
+      const current = result.record!;
+      throw new ConflictException(
+        `Cannot cancel escrow in ${current.state} state. Only CREATED (pending) escrows can be cancelled.`,
+      );
+    }
+
+    const cancelled = result.record!;
     this.notificationsService
       .notifyCancelled(cancelled)
       .catch((err) => this.logger.error('notifyCancelled failed', err));
@@ -1170,6 +1193,7 @@ export class EscrowService {
     trackingId: string,
     isAdmin = false,
     carrier?: string,
+    proofUrls?: string[],
   ): Promise<EscrowRecord> {
     return this.traced(
       'handle_shipment',
@@ -1184,6 +1208,7 @@ export class EscrowService {
           trackingId,
           isAdmin,
           carrier,
+          proofUrls,
         ),
     );
   }
@@ -1194,6 +1219,7 @@ export class EscrowService {
     trackingId: string,
     isAdmin = false,
     carrier?: string,
+    proofUrls?: string[],
   ): Promise<EscrowRecord> {
     try {
       if (!trackingId?.trim()) {
@@ -1206,6 +1232,17 @@ export class EscrowService {
         throw new BadRequestException(
           'Tracking ID must be at least 3 characters long',
         );
+      }
+
+      const evidenceBaseUrl = this.configService?.get('EVIDENCE_STORAGE_BASE_URL') ?? 'http://localhost:9000';
+      if (proofUrls && proofUrls.length > 0) {
+        for (const url of proofUrls) {
+          if (!url.startsWith(evidenceBaseUrl)) {
+            throw new BadRequestException(
+              `Proof URL must be from the evidence bucket (${evidenceBaseUrl})`,
+            );
+          }
+        }
       }
 
       const escrow = await this.findById(escrowId);
@@ -1244,12 +1281,21 @@ export class EscrowService {
         this.logisticsRegistry?.detectCarrier(trackingId.trim()) ||
         null;
 
-      const shipped = await this.escrowRepository.markShipped(
+      const result = await this.escrowRepository.markShipped(
         escrow.id,
         trackingId.trim(),
         resolvedCarrier,
+        proofUrls ?? [],
       );
 
+      if (!result.changed) {
+        const current = result.record!;
+        throw new ConflictException(
+          `Cannot ship escrow in ${current.state} state. Escrow must be in FUNDED state.`,
+        );
+      }
+
+      const shipped = result.record!;
       await this.cacheService?.del(`tracking:${trackingId.trim()}`);
 
       this.notificationsService.notifyShipped(shipped).catch((error) => {
@@ -1666,7 +1712,11 @@ export class EscrowService {
         if (escrow.state === 'CANCELLED' || TERMINAL_STATES.has(escrow.state)) {
           return { skipped: true, reason: 'already_cancelled_or_terminal' };
         }
-        const cancelled = await this.escrowRepository.markCancelled(escrowId);
+        const result = await this.escrowRepository.markCancelled(escrowId, escrow.state);
+        if (!result.changed) {
+          return { skipped: true, reason: 'state_changed_concurrently' };
+        }
+        const cancelled = result.record!;
         this.notificationsService
           .notifyCancelled(cancelled)
           .catch((err) => this.logger.error('notifyCancelled failed', err));
@@ -1773,7 +1823,11 @@ export class EscrowService {
         if (escrow.state === 'CANCELLED' || TERMINAL_STATES.has(escrow.state)) {
           return { skipped: true, reason: 'already_cancelled_or_terminal' };
         }
-        const cancelled = await this.escrowRepository.markCancelled(escrowId);
+        const result = await this.escrowRepository.markCancelled(escrowId, escrow.state);
+        if (!result.changed) {
+          return { skipped: true, reason: 'state_changed_concurrently' };
+        }
+        const cancelled = result.record!;
         this.notificationsService
           .notifyCancelled(cancelled)
           .catch((err) =>
