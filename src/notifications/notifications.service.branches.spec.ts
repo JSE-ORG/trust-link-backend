@@ -14,6 +14,7 @@
 import { NotificationsService } from './notifications.service';
 import { EscrowRecord } from '../prisma/prisma.service';
 import { NotificationRepository } from './notification.repository';
+import * as contactEncryption from '../common/sanitization/contact-encryption.util';
 
 type Priv = Record<string, (...args: unknown[]) => unknown>;
 
@@ -88,6 +89,47 @@ describe('NotificationsService.dispatchToBuyer (no contact info)', () => {
 
     // recordUndeliverable is called twice (EMAIL + SMS)
     expect(notificationCreate).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('NotificationsService.notifyTrackingCorrection (#1401)', () => {
+  it('sends and records the replacement tracking number for the buyer', async () => {
+    jest
+      .spyOn(contactEncryption, 'decryptContact')
+      .mockReturnValue('+15555550123');
+    const create = jest.fn().mockResolvedValue({ id: 'n-1' });
+    const repo = { create } as unknown as NotificationRepository;
+    const twilio = {
+      messages: { create: jest.fn().mockResolvedValue({ sid: 'SM1' }) },
+    };
+    const service = new NotificationsService(
+      repo,
+      undefined,
+      twilio,
+      undefined,
+    );
+
+    await service.notifyTrackingCorrection(
+      makeEscrow({
+        state: 'SHIPPED',
+        trackingId: 'NEW-123',
+        buyerContactPhone: 'encrypted-phone',
+      }),
+    );
+
+    expect(twilio.messages.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: '+15555550123',
+        body: 'Your shipment tracking number was updated: NEW-123',
+      }),
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'SHIPPED',
+        channel: 'SMS',
+        message: 'Tracking number updated: NEW-123',
+      }),
+    );
   });
 });
 

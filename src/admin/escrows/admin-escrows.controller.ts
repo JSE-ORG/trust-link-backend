@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Header,
@@ -36,6 +37,7 @@ export class AdminEscrowsController {
   constructor(
     private readonly adminEscrows: AdminEscrowsService,
     private readonly escrowTracking: AdminEscrowTrackingService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /**
@@ -166,5 +168,78 @@ export class AdminEscrowsController {
     @CurrentUser() user: AuthUser,
   ): Promise<TrackingRefreshResult> {
     return this.escrowTracking.refresh(id, user.address);
+  }
+
+  /**
+   * Issue #1419 — Creates an internal admin note on an escrow.
+   *
+   * @param id Unique identifier of the escrow.
+   * @param dto Note content.
+   * @param user Authenticated admin.
+   * @returns Created admin note.
+   * @throws NotFoundException if the escrow is not found.
+   */
+  @ApiOperation({ summary: 'Add internal note on escrow (admin only)' })
+  @ApiResponse({
+    status: 201,
+    description: 'Admin note created.',
+    type: AdminNoteResponseDto,
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Escrow not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Post('escrows/:id/notes')
+  async createNote(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CreateAdminNoteDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<AdminNoteResponseDto> {
+    // Verify escrow exists
+    await this.adminEscrows.get(id);
+
+    const note = await this.prisma.adminNote.create({
+      data: {
+        escrowId: id,
+        adminAddress: user.address,
+        note: dto.note,
+      },
+    });
+
+    return AdminNoteResponseDto.fromRecord(note);
+  }
+
+  /**
+   * Issue #1419 — Retrieves all internal admin notes for an escrow.
+   *
+   * @param id Unique identifier of the escrow.
+   * @returns List of admin notes, ordered by creation time (newest first).
+   * @throws NotFoundException if the escrow is not found.
+   */
+  @ApiOperation({ summary: 'Get all notes for an escrow (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'List of admin notes.',
+    type: [AdminNoteResponseDto],
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Escrow not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('escrows/:id/notes')
+  async getNotes(
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<AdminNoteResponseDto[]> {
+    // Verify escrow exists
+    await this.adminEscrows.get(id);
+
+    const notes = await this.prisma.adminNote.findMany({
+      where: { escrowId: id },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return notes.map(AdminNoteResponseDto.fromRecord);
   }
 }
