@@ -247,6 +247,34 @@ export const configValidationSchema = Joi.object({
       'string.pattern.base':
         'Config validation error: SUPPORTED_CURRENCIES must be a comma-separated list of 3 to 12 letter or digit codes',
     }),
+  ESCROW_AMOUNT_LIMITS: Joi.string()
+    .allow('')
+    .optional()
+    .custom((value, helpers) => {
+      if (!value) return value;
+      for (const entry of value.split(',')) {
+        const parts = entry.trim().split(':');
+        if (parts.length !== 3) return helpers.error('string.pattern.base');
+        const [currency, minRaw, maxRaw] = parts;
+        const min = Number(minRaw);
+        const max = Number(maxRaw);
+        if (
+          !currency ||
+          !/^[A-Z0-9]{3,12}$/i.test(currency) ||
+          !Number.isFinite(min) ||
+          !Number.isFinite(max) ||
+          min <= 0 ||
+          max < min
+        ) {
+          return helpers.error('string.pattern.base');
+        }
+      }
+      return value;
+    })
+    .messages({
+      'string.pattern.base':
+        'Config validation error: ESCROW_AMOUNT_LIMITS must use CURRENCY:MIN:MAX entries',
+    }),
   NODE_ENV: Joi.string()
     .valid('development', 'production', 'test')
     .default('development'),
