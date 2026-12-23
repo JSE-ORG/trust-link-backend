@@ -12,6 +12,7 @@ import { EscrowRepository } from '../escrow/escrow.repository';
 import { ContractService } from '../stellar/contract.service';
 import { ConfigService } from '../config/config.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { WorkerStatusService } from './worker-status.service';
 import { FIVE_MINUTES_MS } from '../common/constants/time.constants';
 
 /**
@@ -57,6 +58,8 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
     private readonly metrics?: MetricsService,
     @Optional()
     private readonly notificationsService?: NotificationsService,
+    @Optional()
+    private readonly workerStatus?: WorkerStatusService,
   ) {}
 
   /**
@@ -118,6 +121,15 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
   }
 
   /**
+   * True while a cycle started by {@link run} has not finished. Lets an admin
+   * trigger refuse a second cycle with a 409 instead of skipping it silently
+   * (#1424).
+   */
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  /**
    * Executes a single auto-release worker cycle, querying eligible escrows and submitting releases.
    *
    * @param referenceTime Timestamp used to evaluate release windows (defaults to now).
@@ -132,6 +144,7 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
       return;
     }
     this.running = true;
+    await this.workerStatus?.recordStart('auto-release');
     const startTime = Date.now();
     let outcome: 'success' | 'error' = 'success';
 
@@ -217,6 +230,13 @@ export class AutoReleaseWorker implements OnModuleInit, OnApplicationShutdown {
         `Failed escrows: ${failures.map((f) => `${f.escrowId} (${f.error})`).join(', ')}`,
       );
     }
+
+    // Record completion status
+    await this.workerStatus?.recordFinish(
+      'auto-release',
+      failureCount === 0 ? 'success' : 'error',
+      successCount,
+    );
   }
 
   /**

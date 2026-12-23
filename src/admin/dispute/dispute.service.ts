@@ -8,15 +8,19 @@ import {
 import { Prisma } from '@prisma/client';
 import { buildPaginatedEnvelope } from '../../common/pagination/pagination.helper';
 import {
+  DisputeMessageRecord,
   DisputeRecord,
   DisputeState,
   EscrowRecord,
 } from '../../prisma/prisma.service';
+import { DisputeMessageService } from '../../dispute/dispute-message.service';
 import { EscrowRepository } from '../../escrow/escrow.repository';
 import { DisputeRepository } from '../../dispute/dispute.repository';
 import { ContractService } from '../../stellar/contract.service';
 import { ConfigService } from '../../config/config.service';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { resolveDateRange } from '../../common/date-range';
+import type { AdminDisputeStatsResponseDto } from './dto/admin-dispute-stats-response.dto';
 
 @Injectable()
 export class DisputeService {
@@ -28,6 +32,7 @@ export class DisputeService {
     private readonly disputeRepository: DisputeRepository,
     private readonly configService: ConfigService,
     private readonly notificationsService: NotificationsService,
+    private readonly disputeMessageService: DisputeMessageService,
   ) {}
 
   /**
@@ -61,11 +66,13 @@ export class DisputeService {
     reason?: string;
     from?: string;
     to?: string;
-    sort?: 'asc' | 'desc';
+    sort?: 'createdAt' | 'amount' | 'asc' | 'desc';
+    direction?: 'asc' | 'desc';
+    minAmount?: number;
     page?: number;
     limit?: number;
   }): Promise<{
-    data: DisputeRecord[];
+    data: Array<DisputeRecord & { ageHours: number }>;
     total: number;
     page: number;
     limit: number;
@@ -97,17 +104,24 @@ export class DisputeService {
     }
 
     const where: Prisma.DisputeWhereInput = {};
+    const escrowFilter: Prisma.EscrowWhereInput = {};
     if (query.status) {
       where.status = query.status;
     }
     if (query.reason) {
       where.reason = query.reason;
     }
-    if (query.vendorAddress || query.buyerAddress) {
-      where.escrow = {
-        ...(query.vendorAddress ? { vendorAddress: query.vendorAddress } : {}),
-        ...(query.buyerAddress ? { buyerAddress: query.buyerAddress } : {}),
-      };
+    if (query.vendorAddress) {
+      escrowFilter.vendorAddress = query.vendorAddress;
+    }
+    if (query.buyerAddress) {
+      escrowFilter.buyerAddress = query.buyerAddress;
+    }
+    if (query.minAmount !== undefined) {
+      escrowFilter.amount = { gte: query.minAmount };
+    }
+    if (Object.keys(escrowFilter).length > 0) {
+      where.escrow = escrowFilter;
     }
     if (fromDate || toExclusive || toInclusive) {
       where.createdAt = {
@@ -119,18 +133,48 @@ export class DisputeService {
 
     const hasFilters = Object.keys(where).length > 0;
     const effectiveWhere = hasFilters ? where : undefined;
-    const sortDirection: 'asc' | 'desc' = query.sort ?? 'desc';
+    const legacyDirection =
+      query.sort === 'asc' || query.sort === 'desc' ? query.sort : undefined;
+    const sortDirection: 'asc' | 'desc' =
+      query.direction ?? legacyDirection ?? 'desc';
+    const sortField = query.sort === 'amount' ? 'amount' : 'createdAt';
 
     const [data, total] = await Promise.all([
       this.disputeRepository.findMany({
         where: effectiveWhere,
-        orderBy: { createdAt: sortDirection },
+        orderBy:
+          sortField === 'amount'
+            ? { escrow: { amount: sortDirection } }
+            : { createdAt: sortDirection },
         skip,
         take: limit,
       }),
       this.disputeRepository.count(effectiveWhere),
     ]);
-    return buildPaginatedEnvelope(data, total, page, limit);
+    const now = Date.now();
+    return buildPaginatedEnvelope(
+      data.map((dispute) => ({
+        ...dispute,
+        ageHours: Math.max(
+          0,
+          Number(((now - dispute.createdAt.getTime()) / 3_600_000).toFixed(2)),
+        ),
+      })),
+      total,
+      page,
+      limit,
+    );
+  }
+
+  /** Returns database-aggregated dispute workload and resolution metrics. */
+  async getDisputeStats(query: {
+    from?: string;
+    to?: string;
+  }): Promise<AdminDisputeStatsResponseDto> {
+    return this.disputeRepository.getStats(
+      resolveDateRange(query.from, query.to),
+      new Date(),
+    );
   }
 
   /** Returns the complete dispute context for the admin detail view. */
@@ -151,10 +195,57 @@ export class DisputeService {
     return { ...detail, dispute };
   }
 
-  /** Resolves a dispute by submitting the contract action and finalizing escrow state. */
+  /**
+   * Moves an `OPEN` dispute to `UNDER_REVIEW` and records which admin picked
+   * it up (#1392). The status check and the write are one conditional update,
+   * so two admins cannot both claim the same dispute.
+   *
+   * @throws NotFoundException if the dispute does not exist.
+   * @throws ConflictException if the dispute is not `OPEN`.
+   */
+  async markUnderReview(
+    disputeId: string,
+    adminAddress: string,
+  ): Promise<DisputeRecord> {
+    const dispute = await this.disputeRepository.findById(disputeId);
+    if (!dispute) {
+      throw new NotFoundException('Dispute not found');
+    }
+    if (dispute.status !== 'OPEN') {
+      throw new ConflictException(
+        `Only OPEN disputes can be moved to UNDER_REVIEW (current: ${dispute.status})`,
+      );
+    }
+    const moved = await this.disputeRepository.updateIfStatus(
+      disputeId,
+      ['OPEN'],
+      {
+        status: 'UNDER_REVIEW',
+        reviewedBy: adminAddress,
+        reviewStartedAt: new Date(),
+      },
+    );
+    if (!moved) {
+      throw new ConflictException('Dispute is no longer OPEN');
+    }
+    const updated = await this.disputeRepository.findById(disputeId);
+    if (!updated) {
+      throw new NotFoundException('Dispute not found');
+    }
+    return updated;
+  }
+
+  /**
+   * Resolves a dispute by submitting the contract action and finalizing escrow state.
+   *
+   * The dispute row records the outcome, the optional admin note and the
+   * resolving admin in the same update that sets `RESOLVED` (#1393).
+   */
   async resolve(
     escrowId: string,
     resolution: 'RELEASE' | 'REFUND',
+    adminAddress: string,
+    note?: string,
   ): Promise<EscrowRecord> {
     const escrow = await this.escrowRepository.findById(escrowId);
     if (!escrow) {
@@ -193,7 +284,13 @@ export class DisputeService {
     if (dispute) {
       await this.disputeRepository.update({
         where: { id: dispute.id },
-        data: { status: 'RESOLVED', resolvedAt: new Date() },
+        data: {
+          status: 'RESOLVED',
+          resolvedAt: new Date(),
+          resolution,
+          resolutionNote: note?.trim() || null,
+          resolvedBy: adminAddress,
+        },
       });
     }
 
@@ -210,6 +307,48 @@ export class DisputeService {
       );
     }
     return result;
+  }
+
+  /** Returns a dispute's message thread for the admin (#1395). */
+  async getMessages(disputeId: string): Promise<DisputeMessageRecord[]> {
+    const dispute = await this.disputeRepository.findById(disputeId);
+    if (!dispute) {
+      throw new NotFoundException('Dispute not found');
+    }
+    return this.disputeMessageService.list(dispute.id);
+  }
+
+  /**
+   * Posts an admin message to a dispute thread (#1395). The buyer and vendor
+   * are emailed, at most once per thread per 10 minutes.
+   *
+   * @throws NotFoundException if the dispute or its escrow does not exist.
+   * @throws ConflictException once the dispute is no longer open.
+   */
+  async postMessage(
+    disputeId: string,
+    adminAddress: string,
+    body: string,
+  ): Promise<DisputeMessageRecord> {
+    const dispute = await this.disputeRepository.findById(disputeId);
+    if (!dispute) {
+      throw new NotFoundException('Dispute not found');
+    }
+    const escrow = await this.escrowRepository.findById(dispute.escrowId);
+    if (!escrow) {
+      throw new NotFoundException('Escrow not found');
+    }
+    const { message, notify } = await this.disputeMessageService.post(
+      dispute,
+      { address: adminAddress, role: 'ADMIN' },
+      body,
+    );
+    if (notify.length > 0) {
+      await this.notifySafely('notifyDisputeMessage', () =>
+        this.notificationsService.notifyDisputeMessage(escrow, notify),
+      );
+    }
+    return message;
   }
 
   /**

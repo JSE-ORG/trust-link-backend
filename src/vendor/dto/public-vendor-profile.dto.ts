@@ -32,9 +32,35 @@ export class PublicVendorProfileDto {
   disputeRate!: number;
 
   @ApiProperty({
-    description:
-      'Whether TrustLink has verified the vendor business.',
+    description: 'Whether TrustLink has verified the vendor business.',
     example: true,
   })
   verified!: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Timestamp until which the vendor is away and cannot accept new orders.',
+    nullable: true,
+    type: String,
+    format: 'date-time',
+    example: '2026-12-25T10:00:00.000Z',
+  })
+  awayUntil!: Date | null;
+
+  @ApiPropertyOptional({
+    description: 'Message shown to buyers when the vendor is away.',
+    nullable: true,
+    example:
+      'On holiday until December 25. Orders will be shipped upon return.',
+  })
+  reviewCount!: number;
+
+  @ApiProperty({
+    description:
+      'Median hours from escrow funding to shipment over the last 90 days. Null when the vendor has fewer than 5 measurable shipments in that window (#1427).',
+    example: 36.5,
+    nullable: true,
+    type: Number,
+  })
+  medianShipHours!: number | null;
 }

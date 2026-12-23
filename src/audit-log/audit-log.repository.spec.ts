@@ -86,6 +86,68 @@ describe('AuditLogRepository', () => {
     });
   });
 
+  describe('findByEntityForTimeline()', () => {
+    it('returns escrow entries oldest first and includes linked dispute entries when given', async () => {
+      const escrowOld = await repo.append(
+        entry({
+          action: 'ESCROW_FIRST',
+          entityType: 'escrow',
+          entityId: 'escrow-tl',
+        }),
+      );
+      const disputeEntry = await repo.append(
+        entry({
+          action: 'DISPUTE_UNDER_REVIEW',
+          entityType: 'dispute',
+          entityId: 'dispute-tl',
+        }),
+      );
+      const escrowNew = await repo.append(
+        entry({
+          action: 'DISPUTE_RESOLVED',
+          entityType: 'escrow',
+          entityId: 'escrow-tl',
+        }),
+      );
+      await repo.append(
+        entry({
+          action: 'OTHER_ESCROW',
+          entityType: 'escrow',
+          entityId: 'escrow-other',
+        }),
+      );
+
+      await prisma.auditLog.update({
+        where: { id: escrowOld.id },
+        data: { occurredAt: new Date('2026-05-01T10:00:00.000Z') },
+      });
+      await prisma.auditLog.update({
+        where: { id: disputeEntry.id },
+        data: { occurredAt: new Date('2026-05-01T11:00:00.000Z') },
+      });
+      await prisma.auditLog.update({
+        where: { id: escrowNew.id },
+        data: { occurredAt: new Date('2026-05-01T12:00:00.000Z') },
+      });
+
+      const withDispute = await repo.findByEntityForTimeline(
+        'escrow-tl',
+        'dispute-tl',
+      );
+      expect(withDispute.map((r) => r.action)).toEqual([
+        'ESCROW_FIRST',
+        'DISPUTE_UNDER_REVIEW',
+        'DISPUTE_RESOLVED',
+      ]);
+
+      const escrowOnly = await repo.findByEntityForTimeline('escrow-tl');
+      expect(escrowOnly.map((r) => r.action)).toEqual([
+        'ESCROW_FIRST',
+        'DISPUTE_RESOLVED',
+      ]);
+    });
+  });
+
   describe('append-only surface', () => {
     it('exposes no update or delete method', () => {
       const surface = repo as unknown as Record<string, unknown>;

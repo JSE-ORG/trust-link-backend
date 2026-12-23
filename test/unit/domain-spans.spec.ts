@@ -123,6 +123,7 @@ describe('tracing spans (#823, #824, #825)', () => {
         {} as never,
         {} as never,
         tracing.service,
+        {} as never,
       );
 
       await expect(

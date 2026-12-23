@@ -24,6 +24,7 @@ import { ContractService } from '../../src/stellar/contract.service';
 import { CacheService } from '../../src/cache/cache.service';
 import { ensureVendors } from '../prisma-helpers';
 import { TracingService } from '../../src/tracing/tracing.service';
+import { DisputeMessageService } from '../../src/dispute/dispute-message.service';
 
 describe('Cross-vendor escrow access (issue #272)', () => {
   let app: INestApplication;
@@ -85,6 +86,7 @@ describe('Cross-vendor escrow access (issue #272)', () => {
         BuyerDisputeService,
         EscrowRepository,
         DisputeRepository,
+        { provide: DisputeMessageService, useValue: {} },
         { provide: ConfigService, useValue: mockConfigService },
         { provide: PrismaService, useValue: prisma },
         { provide: NotificationsService, useValue: mockNotificationsService },

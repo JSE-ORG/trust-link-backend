@@ -5,11 +5,12 @@ import { DisputeController } from './dispute.controller';
 import { DisputeService } from './dispute.service';
 import { AdminDisputesQueryDto } from './dto/admin-disputes-query.dto';
 import { AdminAuditLogQueryDto } from './dto/admin-audit-log-query.dto';
+import { AdminDisputeStatsQueryDto } from './dto/admin-dispute-stats-query.dto';
 
 describe('DisputeController', () => {
   let controller: DisputeController;
   let disputeService: jest.Mocked<
-    Pick<DisputeService, 'getDisputes' | 'resolve'>
+    Pick<DisputeService, 'getDisputes' | 'getDisputeStats' | 'resolve'>
   >;
   let auditLogService: jest.Mocked<
     Pick<AuditLogService, 'findAll' | 'append' | 'exportCsv'>
@@ -18,6 +19,7 @@ describe('DisputeController', () => {
   beforeEach(async () => {
     disputeService = {
       getDisputes: jest.fn(),
+      getDisputeStats: jest.fn(),
       resolve: jest.fn(),
     };
 
@@ -110,6 +112,24 @@ describe('DisputeController', () => {
     });
   });
 
+  describe('getDisputeStats', () => {
+    it('delegates the optional date range to the service', async () => {
+      const expected = {
+        countsByStatus: {},
+        openDisputeAgeHours: { median: null, p90: null },
+        medianResolutionHoursLast30Days: null,
+        resolutionOutcomes: { release: 0, refund: 0 },
+      };
+      disputeService.getDisputeStats.mockResolvedValue(expected as never);
+      const query = Object.assign(new AdminDisputeStatsQueryDto(), {
+        from: '2026-05-01',
+      });
+
+      await expect(controller.getDisputeStats(query)).resolves.toBe(expected);
+      expect(disputeService.getDisputeStats).toHaveBeenCalledWith(query);
+    });
+  });
+
   describe('resolve', () => {
     it('resolves the dispute and records the audit log', async () => {
       const expected = { id: 'escrow-123', state: 'COMPLETED' };
@@ -125,13 +145,15 @@ describe('DisputeController', () => {
       expect(disputeService.resolve).toHaveBeenCalledWith(
         'escrow-123',
         'RELEASE',
+        'GADMIN123',
+        undefined,
       );
       expect(auditLogService.append).toHaveBeenCalledWith({
         action: 'DISPUTE_RESOLVED',
         adminAddress: 'GADMIN123',
         entityType: 'escrow',
         entityId: 'escrow-123',
-        details: { resolution: 'RELEASE' },
+        details: { resolution: 'RELEASE', noteProvided: false },
       });
       expect(result).toBe(expected);
     });

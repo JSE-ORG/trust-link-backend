@@ -35,4 +35,21 @@ export class EscrowEventEntryDto {
     example: 'SHIPPED',
   })
   toState!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Who caused the transition: BUYER, VENDOR, ADMIN, SYSTEM or CHAIN. Null on events recorded before this was tracked.',
+    nullable: true,
+    enum: ['BUYER', 'VENDOR', 'ADMIN', 'SYSTEM', 'CHAIN'],
+    example: 'VENDOR',
+  })
+  actorType!: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Wallet of the actor when it is a party to the escrow. Always null for SYSTEM and CHAIN actors, and only populated for admins in the response.',
+    nullable: true,
+    example: 'GABC...',
+  })
+  actorAddress!: string | null;
 }

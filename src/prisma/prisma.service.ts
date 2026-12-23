@@ -33,6 +33,9 @@ export const NOTIFICATION_TYPES = [
   'EXCEPTION',
   'RELEASE_REMINDER',
   'SHIP_REMINDER',
+  'DISPUTE_RESPONSE',
+  'DISPUTE_MESSAGE',
+  'STALLED',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type DisputeState =
@@ -55,10 +58,13 @@ export interface EscrowRecord {
   vendorAddress: string;
   state: EscrowState;
   trackingId: string | null;
+  trackingCorrectionCount?: number;
   /// Logistics carrier (e.g. "GIGL"); null means the default carrier.
   carrier: string | null;
   trackingCheckedAt?: Date | null;
   lastNotifiedTrackingStatus?: string | null;
+  /** Checkpoint a STALLED alert was last sent for (#1378). */
+  stallNotifiedCheckpointAt?: Date | null;
   shippedAt?: Date | null;
   deliveredAt: Date | null;
   deliveryRecordedAt: Date | null;
@@ -69,8 +75,13 @@ export interface EscrowRecord {
   fundedAt?: Date | null;
   disputedAt?: Date | null;
   completedAt?: Date | null;
+  /** When the escrow was refunded (#1402). */
+  refundedAt?: Date | null;
+  /** When the escrow was released to the vendor (#1402). */
+  releasedAt?: Date | null;
   buyerContactEmail?: string | null;
   buyerContactPhone?: string | null;
+  vendorNote?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -81,9 +92,16 @@ export interface VendorProfileRecord {
   email: string | null;
   phone: string | null;
   description: string | null;
+  /** Public handle (#1425). Optional here so fixtures that predate it still type-check. */
+  handle?: string | null;
+  /** When the handle was last set or changed (#1425). */
+  handleChangedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/** Role of a dispute participant: who opened, responded or wrote a message. */
+export type DisputeParticipantRole = 'BUYER' | 'VENDOR' | 'ADMIN';
 
 export interface DisputeRecord {
   id: string;
@@ -95,6 +113,28 @@ export interface DisputeRecord {
   resolvedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+  openedBy: string | null;
+  openedByRole: string | null;
+  reviewedBy: string | null;
+  reviewStartedAt: Date | null;
+  resolution: string | null;
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  responseDescription: string | null;
+  responseEvidenceUrls: string[];
+  respondedBy: string | null;
+  respondedByRole: string | null;
+  respondedAt: Date | null;
+  messagesNotifiedAt: Date | null;
+}
+
+export interface DisputeMessageRecord {
+  id: string;
+  disputeId: string;
+  authorAddress: string;
+  authorRole: DisputeParticipantRole;
+  body: string;
+  createdAt: Date;
 }
 
 export interface VendorTrackingSettingsRecord {
@@ -120,6 +160,8 @@ export interface VendorTrackingSettingsRecord {
   webhookUrl: string | null;
   webhookSecret: string | null;
   notificationChannels: string[];
+  /** Webhook event filter; empty means every event (#1500). */
+  webhookEvents: string[];
   trackingHistoryRetentionDays: number;
   createdAt: Date;
   updatedAt: Date;

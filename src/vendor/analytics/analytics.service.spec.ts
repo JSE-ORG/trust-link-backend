@@ -974,6 +974,7 @@ describe('AnalyticsService.getTransactionStats aggregation (#843)', () => {
         'completionRate',
         'disputedTransactions',
         'disputeRate',
+        'topItems',
         'totalTransactions',
         'totalVolume',
         'volumeByCurrency',

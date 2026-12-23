@@ -174,6 +174,170 @@ describe('GET /admin/escrows and GET /admin/escrows/:id', () => {
       .expect(400);
   });
 
+  describe('GET /admin/escrows/:id/timeline', () => {
+    it('returns every timeline kind oldest first without buyer contact details', async () => {
+      await prisma.escrow.update({
+        where: { id: ESC_1 },
+        data: {
+          buyerContactEmail: 'enc:buyer-secret@example.com',
+          buyerContactPhone: 'enc:+15550009999',
+        },
+      });
+      await prisma.dispute.update({
+        where: { id: 'disp-1' },
+        data: {
+          createdAt: new Date('2026-01-10T03:00:00.000Z'),
+          openedByRole: 'BUYER',
+          description: 'Contact me at buyer-secret@example.com',
+          status: 'RESOLVED',
+          resolution: 'RELEASE',
+          resolutionNote: 'Called +15550009999',
+          resolvedAt: new Date('2026-01-10T05:00:00.000Z'),
+        },
+      });
+
+      await prisma.escrowEvent.createMany({
+        data: [
+          {
+            escrowId: ESC_1,
+            fromState: null,
+            toState: 'CREATED',
+            actorType: 'VENDOR',
+            createdAt: new Date('2026-01-10T01:00:00.000Z'),
+          },
+          {
+            escrowId: ESC_1,
+            fromState: 'DISPUTED',
+            toState: 'COMPLETED',
+            actorType: 'ADMIN',
+            createdAt: new Date('2026-01-10T06:00:00.000Z'),
+          },
+          {
+            escrowId: ESC_2,
+            fromState: null,
+            toState: 'CREATED',
+            createdAt: new Date('2026-01-10T00:30:00.000Z'),
+          },
+        ],
+      });
+
+      await prisma.notification.createMany({
+        data: [
+          {
+            escrowId: ESC_1,
+            type: 'FUNDED',
+            channel: 'EMAIL',
+            status: 'SENT',
+            recipientAddress: 'buyer-secret@example.com',
+            message: 'Secret body +15550009999',
+            createdAt: new Date('2026-01-10T02:00:00.000Z'),
+          },
+          {
+            escrowId: ESC_2,
+            type: 'FUNDED',
+            channel: 'SMS',
+            status: 'SENT',
+            recipientAddress: 'other@example.com',
+            message: 'Other escrow notification',
+            createdAt: new Date('2026-01-10T02:30:00.000Z'),
+          },
+        ],
+      });
+
+      await prisma.auditLog.createMany({
+        data: [
+          {
+            action: 'DISPUTE_UNDER_REVIEW',
+            adminAddress: 'GADMIN001',
+            entityType: 'dispute',
+            entityId: 'disp-1',
+            details: { note: 'buyer-secret@example.com' },
+            occurredAt: new Date('2026-01-10T04:00:00.000Z'),
+          },
+          {
+            action: 'DISPUTE_RESOLVED',
+            adminAddress: 'GADMIN001',
+            entityType: 'escrow',
+            entityId: ESC_1,
+            details: { resolution: 'RELEASE' },
+            occurredAt: new Date('2026-01-10T05:30:00.000Z'),
+          },
+          {
+            action: 'UNRELATED_ACTION',
+            adminAddress: 'GADMIN001',
+            entityType: 'escrow',
+            entityId: ESC_2,
+            details: {},
+            occurredAt: new Date('2026-01-10T04:30:00.000Z'),
+          },
+        ],
+      });
+
+      const res = await request(server)
+        .get(`/admin/escrows/${ESC_1}/timeline`)
+        .set('Authorization', adminAuth)
+        .expect(200);
+
+      expect(res.body).toEqual([
+        {
+          at: '2026-01-10T01:00:00.000Z',
+          kind: 'STATE_CHANGE',
+          summary: 'CREATED by VENDOR',
+        },
+        {
+          at: '2026-01-10T02:00:00.000Z',
+          kind: 'NOTIFICATION',
+          summary: 'FUNDED via EMAIL (SENT)',
+        },
+        {
+          at: '2026-01-10T03:00:00.000Z',
+          kind: 'DISPUTE_OPENED',
+          summary: 'Dispute opened by BUYER: ITEM_NOT_RECEIVED',
+        },
+        {
+          at: '2026-01-10T04:00:00.000Z',
+          kind: 'AUDIT',
+          summary: 'DISPUTE_UNDER_REVIEW',
+        },
+        {
+          at: '2026-01-10T05:00:00.000Z',
+          kind: 'DISPUTE_RESOLVED',
+          summary: 'Dispute resolved (RELEASE)',
+        },
+        {
+          at: '2026-01-10T05:30:00.000Z',
+          kind: 'AUDIT',
+          summary: 'DISPUTE_RESOLVED',
+        },
+        {
+          at: '2026-01-10T06:00:00.000Z',
+          kind: 'STATE_CHANGE',
+          summary: 'DISPUTED -> COMPLETED by ADMIN',
+        },
+      ]);
+
+      const serialized = JSON.stringify(res.body);
+      expect(serialized).not.toContain('buyer-secret@example.com');
+      expect(serialized).not.toContain('+15550009999');
+      expect(serialized).not.toContain('UNRELATED_ACTION');
+      expect(serialized).not.toContain('Other escrow notification');
+    });
+
+    it('returns 404 for an unknown escrow', async () => {
+      await request(server)
+        .get(`/admin/escrows/${MISSING}/timeline`)
+        .set('Authorization', adminAuth)
+        .expect(404);
+    });
+
+    it('returns 400 for a malformed escrow id', async () => {
+      await request(server)
+        .get('/admin/escrows/not-a-uuid/timeline')
+        .set('Authorization', adminAuth)
+        .expect(400);
+    });
+  });
+
   it('exports matching escrows as CSV with a vendorAddress column', async () => {
     const res = await request(server)
       .get('/admin/escrows/export')
@@ -202,6 +366,10 @@ describe('GET /admin/escrows and GET /admin/escrows/:id', () => {
       .set('Authorization', bearer(VENDOR_1))
       .expect(403);
     await request(server)
+      .get(`/admin/escrows/${ESC_1}/timeline`)
+      .set('Authorization', bearer(VENDOR_1))
+      .expect(403);
+    await request(server)
       .get('/admin/escrows/export')
       .set('Authorization', bearer(VENDOR_1))
       .expect(403);
@@ -209,5 +377,6 @@ describe('GET /admin/escrows and GET /admin/escrows/:id', () => {
 
   it('returns 401 without a token', async () => {
     await request(server).get('/admin/escrows').expect(401);
+    await request(server).get(`/admin/escrows/${ESC_1}/timeline`).expect(401);
   });
 });

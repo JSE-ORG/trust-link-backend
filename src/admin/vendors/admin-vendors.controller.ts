@@ -18,6 +18,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { Prisma } from '@prisma/client';
 import { THROTTLE_WINDOW_MS } from '../../common/security/throttle.config';
 import { isValidStellarPublicKey } from '../../stellar/key-validation';
 import { JwtGuard } from '../../auth/guards/jwt.guard';
@@ -38,6 +39,8 @@ import { UpdateVendorVerificationDto } from './dto/update-vendor-verification.dt
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../../auth/auth-user';
+import { PrismaService } from '../../prisma/prisma.service';
+import { HideReviewDto } from './dto/hide-review.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -49,6 +52,7 @@ export class AdminVendorsController {
     private readonly analyticsService: AnalyticsService,
     private readonly accountDetailsRepository: VendorAccountDetailsRepository,
     private readonly auditLogService: AuditLogService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /**
@@ -74,6 +78,65 @@ export class AdminVendorsController {
     @Query() query: AdminVendorsQueryDto,
   ): Promise<AdminVendorsPaginatedResponseDto> {
     return this.vendorProfileRepository.listVendorsForAdmin(query);
+  }
+
+  /**
+   * Issue #1421 — Retrieves top vendors by total volume or escrow count.
+   *
+   * @param query Sort order (volume/count) and limit.
+   * @returns List of top vendors with aggregated stats.
+   */
+  @ApiOperation({ summary: 'Get top vendors by volume or count (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'List of top vendors.',
+    type: [TopVendorResponseDto],
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('top')
+  async getTopVendors(
+    @Query() query: TopVendorsQueryDto,
+  ): Promise<TopVendorResponseDto[]> {
+    const sortBy = query.sortBy ?? 'volume';
+    const limit = query.limit ?? 10;
+
+    type VendorStatsRow = {
+      address: string;
+      businessName: string;
+      totalVolume: number;
+      escrowCount: bigint;
+    };
+
+    const orderByColumn = sortBy === 'volume' ? '"totalVolume"' : '"escrowCount"';
+
+    const rows = await this.prisma.$queryRaw<VendorStatsRow[]>`
+      SELECT
+        v.address,
+        v."businessName",
+        COALESCE(SUM(e.amount), 0)::float AS "totalVolume",
+        COUNT(e.id)::bigint AS "escrowCount"
+      FROM "VendorProfile" v
+      LEFT JOIN "Escrow" e ON e."vendorAddress" = v.address
+      GROUP BY v.address, v."businessName"
+      HAVING COUNT(e.id) > 0
+      ORDER BY ${sortBy === 'volume' ? Prisma.raw('"totalVolume"') : Prisma.raw('"escrowCount"')} DESC
+      LIMIT ${limit}
+    `;
+
+    return rows.map((row) => {
+      const escrowCount = Number(row.escrowCount);
+      return {
+        address: row.address,
+        businessName: row.businessName,
+        totalVolume: row.totalVolume,
+        escrowCount,
+        averageEscrowAmount:
+          escrowCount > 0 ? row.totalVolume / escrowCount : 0,
+      };
+    });
   }
 
   /**
@@ -317,6 +380,128 @@ export class AdminVendorsController {
       query?.interval ?? 'day',
       hasRange ? { from: query.from!, to: query.to! } : undefined,
     );
+  }
+
+  /**
+   * Hides a vendor review from public display (#1416).
+   * Sets hiddenAt timestamp and stores the reason. Hidden reviews are excluded
+   * from the public list and average rating calculation.
+   *
+   * @param id Review ID to hide
+   * @param dto Hide reason (required)
+   * @param admin Authenticated admin performing the action
+   * @returns Updated review record
+   * @throws NotFoundException if review does not exist
+   * @throws BadRequestException if review is already hidden
+   * @throws UnauthorizedException if authentication token is missing or invalid
+   * @throws ForbiddenException if caller is not an admin
+   */
+  @ApiOperation({ summary: 'Hide a vendor review (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Review hidden successfully.',
+  })
+  @ApiResponse({ status: 400, description: 'Review already hidden.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Review not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Post('reviews/:id/hide')
+  async hideReview(
+    @Param('id') id: string,
+    @Body() dto: HideReviewDto,
+    @CurrentUser() admin: AuthUser,
+  ) {
+    const review = await this.prisma.vendorReview.findUnique({
+      where: { id },
+    });
+
+    if (!review) {
+      throw new NotFoundException('Review not found');
+    }
+
+    if (review.hiddenAt) {
+      throw new BadRequestException('Review is already hidden');
+    }
+
+    const updated = await this.prisma.vendorReview.update({
+      where: { id },
+      data: {
+        hiddenAt: new Date(),
+        hiddenReason: dto.reason,
+      },
+    });
+
+    await this.auditLogService.append({
+      action: 'REVIEW_HIDDEN',
+      adminAddress: admin.address,
+      entityType: 'review',
+      entityId: id,
+      details: { reason: dto.reason },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Restores a hidden vendor review (#1416).
+   * Clears hiddenAt and hiddenReason, making the review visible in the public
+   * list and included in average rating calculations.
+   *
+   * @param id Review ID to restore
+   * @param admin Authenticated admin performing the action
+   * @returns Updated review record
+   * @throws NotFoundException if review does not exist
+   * @throws BadRequestException if review is not currently hidden
+   * @throws UnauthorizedException if authentication token is missing or invalid
+   * @throws ForbiddenException if caller is not an admin
+   */
+  @ApiOperation({ summary: 'Restore a hidden vendor review (admin only)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Review restored successfully.',
+  })
+  @ApiResponse({ status: 400, description: 'Review is not hidden.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Review not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Post('reviews/:id/restore')
+  async restoreReview(
+    @Param('id') id: string,
+    @CurrentUser() admin: AuthUser,
+  ) {
+    const review = await this.prisma.vendorReview.findUnique({
+      where: { id },
+    });
+
+    if (!review) {
+      throw new NotFoundException('Review not found');
+    }
+
+    if (!review.hiddenAt) {
+      throw new BadRequestException('Review is not hidden');
+    }
+
+    const updated = await this.prisma.vendorReview.update({
+      where: { id },
+      data: {
+        hiddenAt: null,
+        hiddenReason: null,
+      },
+    });
+
+    await this.auditLogService.append({
+      action: 'REVIEW_RESTORED',
+      adminAddress: admin.address,
+      entityType: 'review',
+      entityId: id,
+      details: {},
+    });
+
+    return updated;
   }
 
   private async requireVendor(address: string): Promise<void> {

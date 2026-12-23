@@ -15,6 +15,7 @@ import {
   HttpStatus,
   Query,
   Headers,
+  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -24,8 +25,10 @@ import {
   ApiOkResponse,
   ApiCreatedResponse,
 } from '@nestjs/swagger';
+import type { Response as ExpressResponse } from 'express';
 import { isUUID } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
+import { ETagInterceptor } from '../common/interceptors/etag.interceptor';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../auth/auth-user';
 import { JwtGuard } from '../auth/guards/jwt.guard';
@@ -34,6 +37,7 @@ import { UpdateShipmentDto } from './dto/update-shipment.dto';
 import { OpenDisputeDto } from './dto/open-dispute.dto';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
 import { UpdateTagsDto } from './dto/update-tags.dto';
+import { UpdateVendorNoteDto } from './dto/update-vendor-note.dto';
 import { EscrowService } from './escrow.service';
 import { BuyerDisputeService } from './buyer-dispute.service';
 import {
@@ -45,11 +49,20 @@ import { EscrowWithPaymentUrlResponseDto } from './dto/escrow-with-payment-url-r
 import { EvidenceUploadResponseDto } from './dto/evidence-upload.dto';
 import { EvidenceUploadQueryDto } from './dto/evidence-upload-query.dto';
 import { TrackingResponseDto } from './dto/tracking-response.dto';
+import { TrackingHistoryResponseDto } from './dto/tracking-history-response.dto';
 import { BuyerContactUpdateResponseDto } from './dto/buyer-contact-update-response.dto';
 import { EscrowEventEntryDto } from './dto/escrow-event-entry.dto';
 import { DisputeResponseDto } from './dto/dispute-response.dto';
+import { RespondDisputeDto } from './dto/respond-dispute.dto';
 import { ErrorResponseDto } from '../common/dto/error-response.dto';
 import { AuditLogService } from '../audit-log/audit-log.service';
+import { PostDisputeMessageDto } from '../dispute/dto/post-dispute-message.dto';
+import { DisputeMessageResponseDto } from '../dispute/dto/dispute-message-response.dto';
+import { DuplicateEscrowDto } from './dto/duplicate-escrow.dto';
+import { CreateReviewDto } from './dto/create-review.dto';
+import { EscrowReceiptDto } from './dto/escrow-receipt.dto';
+import { EscrowReceiptQueryDto } from './dto/escrow-receipt-query.dto';
+import { renderEscrowReceiptHtml } from './escrow-receipt';
 
 @ApiTags('Escrow')
 @Controller('escrow')
@@ -60,7 +73,11 @@ export class EscrowController {
     private readonly auditLog: AuditLogService,
   ) {}
 
-  private async recordAdminEscrowAction(action: string, escrowId: string, user: AuthUser): Promise<void> {
+  private async recordAdminEscrowAction(
+    action: string,
+    escrowId: string,
+    user: AuthUser,
+  ): Promise<void> {
     if (user.role !== 'admin') return;
     await this.auditLog.append({
       action,
@@ -200,8 +217,10 @@ export class EscrowController {
   /**
    * Returns the public projection of an escrow by ID.
    * Sensitive fields (addresses, contact info) are excluded.
+   * With ?include=vendor, embeds the vendor's public profile.
    *
    * @param id - UUID of the escrow to retrieve
+   * @param include - Optional comma-separated list of relations to include (vendor)
    * @returns Public escrow data without internal identifiers
    * @throws NotFoundException if escrow does not exist
    */
@@ -226,10 +245,12 @@ export class EscrowController {
     type: ErrorResponseDto,
   })
   @Get(':id')
+  @UseInterceptors(ETagInterceptor)
   getEscrow(
     @Param('id', ParseUUIDPipe) id: string,
+    @Query('include') include?: string,
   ): ReturnType<EscrowService['getPublicEscrow']> {
-    return this.escrowService.getPublicEscrow(id);
+    return this.escrowService.getPublicEscrow(id, include);
   }
 
   /**
@@ -261,6 +282,7 @@ export class EscrowController {
     type: ErrorResponseDto,
   })
   @Get(':id/events')
+  @UseInterceptors(ETagInterceptor)
   @Throttle({ default: { limit: 100, ttl: THROTTLE_WINDOW_MS } })
   getEvents(
     @Param('id', ParseUUIDPipe) id: string,
@@ -303,6 +325,38 @@ export class EscrowController {
     @Param('id', ParseUUIDPipe) id: string,
   ): ReturnType<EscrowService['getTracking']> {
     return this.escrowService.getTracking(id);
+  }
+
+  /**
+   * #1377 — Returns every carrier checkpoint stored for the escrow, oldest
+   * first. Same access rules as `GET /escrow/:id/tracking`, but read from the
+   * database, so it still answers while the carrier API is slow or down.
+   *
+   * @param id - UUID of the escrow
+   * @throws NotFoundException if the escrow does not exist or has no tracking id
+   */
+  @ApiOperation({
+    summary: 'Get the stored carrier checkpoint history for an escrow',
+  })
+  @ApiOkResponse({
+    description: 'Stored checkpoints, oldest first.',
+    type: TrackingHistoryResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found or not yet shipped.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @Get(':id/tracking/history')
+  async getTrackingHistory(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<TrackingHistoryResponseDto> {
+    return this.escrowService.getTrackingHistory(id);
   }
 
   // ── Issue #28 ─────────────────────────────────────────────────────────────
@@ -428,19 +482,78 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
-  shipEscrow(
+  async shipEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateShipmentDto,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['handleShipment']> {
     const result = await this.escrowService.handleShipment(
       id,
       user.address,
       dto.trackingId,
       user.role === 'admin',
       dto.carrier,
+      dto.proofUrls,
     );
     await this.recordAdminEscrowAction('escrow.ship', id, user);
+    return result;
+  }
+
+  /**
+   * Corrects tracking details on a shipped escrow. Only its vendor or an
+   * administrator may make at most three corrections.
+   */
+  @ApiOperation({
+    summary: 'Correct tracking details for a shipped escrow',
+  })
+  @ApiOkResponse({
+    description: 'Tracking details updated and the buyer notified.',
+    type: EscrowResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the escrow vendor or an admin.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Conflict — escrow is not shipped or correction limit reached.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Patch(':id/tracking')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  async correctTrackingNumber(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateShipmentDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<EscrowService['correctTrackingNumber']> {
+    const result = await this.escrowService.correctTrackingNumber(
+      id,
+      user.address,
+      dto.trackingId,
+      user.role === 'admin',
+      dto.carrier,
+    );
+    await this.recordAdminEscrowAction('escrow.correct_tracking', id, user);
     return result;
   }
 
@@ -504,10 +617,10 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
-  cancelEscrow(
+  async cancelEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelEscrow']> {
     const result = await this.escrowService.cancelEscrow(
       id,
       user.address,
@@ -579,10 +692,10 @@ export class EscrowController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtGuard)
   @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
-  cancelPendingEscrow(
+  async cancelPendingEscrow(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthUser,
-  ) {
+  ): ReturnType<EscrowService['cancelPendingEscrow']> {
     const result = await this.escrowService.cancelPendingEscrow(
       id,
       user.address,
@@ -773,8 +886,50 @@ export class EscrowController {
     @Body() dto: UpdateTagsDto,
     @CurrentUser() user: AuthUser,
   ): Promise<EscrowResponseDto> {
-    const updated = await this.escrowService.updateTags(id, user.address, dto.tags);
-    return new EscrowResponseDto(updated);
+    const updated = await this.escrowService.updateTags(
+      id,
+      user.address,
+      dto.tags,
+    );
+    return this.escrowService.toPublicEscrow(updated);
+  }
+
+  @ApiOperation({
+    summary: "Set or clear the authenticated vendor's private escrow note",
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Private vendor note updated.',
+    schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        vendorNote: { type: 'string', nullable: true, maxLength: 1000 },
+      },
+    },
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Only the escrow vendor can update its note.',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid note value.' })
+  @ApiResponse({ status: 404, description: 'Escrow not found.' })
+  @ApiBearerAuth()
+  @Patch(':id/note')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  async updateVendorNote(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateVendorNoteDto,
+    @CurrentUser() user: AuthUser,
+  ): Promise<{ id: string; vendorNote: string | null }> {
+    const updated = await this.escrowService.updateVendorNote(
+      id,
+      user.address,
+      dto.vendorNote,
+    );
+    return { id: updated.id, vendorNote: updated.vendorNote ?? null };
   }
 
   /**
@@ -835,16 +990,420 @@ export class EscrowController {
   @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
   async getPaymentQr(
     @Param('id', ParseUUIDPipe) id: string,
+    @Response() res: ExpressResponse,
     @Query('format') format?: 'png' | 'svg',
-    @Response() res?: any,
   ): Promise<void> {
-    const qrBuffer = await this.escrowService.getPaymentQr(
-      id,
-      format ?? 'png',
-    );
+    const qrBuffer = await this.escrowService.getPaymentQr(id, format ?? 'png');
     const contentType = format === 'svg' ? 'image/svg+xml' : 'image/png';
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.send(qrBuffer);
+  }
+
+  /**
+   * Proof of purchase for a settled escrow (#1405). Returns JSON by default,
+   * or a printable HTML page built from the same data with `?format=html`.
+   * Only the buyer, the vendor or an admin may read it.
+   *
+   * @param id - UUID of the escrow
+   * @param query - Optional `format`: `json` (default) or `html`
+   * @param user - Authenticated buyer, vendor or admin
+   * @returns The receipt as JSON, or as an HTML page when `format=html`
+   * @throws ForbiddenException if the caller is not the buyer, the vendor or an admin
+   * @throws ConflictException if the escrow is not COMPLETED, RELEASED or REFUNDED
+   * @throws NotFoundException if the escrow does not exist
+   * @authentication Requires valid SEP-10 JWT (buyer, vendor or admin)
+   * @rateLimit 30 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: 'Get a proof-of-purchase receipt for a settled escrow',
+  })
+  @ApiOkResponse({
+    description:
+      'Receipt returned as JSON, or as a printable HTML page when format=html.',
+    type: EscrowReceiptDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error, such as an unknown format.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the buyer, vendor or an admin.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Conflict — escrow is not COMPLETED, RELEASED or REFUNDED, so no receipt exists yet.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Internal server error.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Get(':id/receipt')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
+  async getReceipt(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: EscrowReceiptQueryDto,
+    @CurrentUser() user: AuthUser,
+    @Response({ passthrough: true }) res: ExpressResponse,
+  ): Promise<EscrowReceiptDto | string> {
+    const receipt = await this.escrowService.getReceipt(
+      id,
+      user.address,
+      user.role === 'admin',
+    );
+    if (query.format === 'html') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'private, no-store');
+      return renderEscrowReceiptHtml(receipt);
+    }
+    return receipt;
+  }
+
+  /**
+   * Records the other party's response to a dispute (#1394).
+   *
+   * @param id - UUID of the escrow
+   * @param dto - Response description and optional evidence URLs
+   * @param user - Authenticated buyer or vendor who did not open the dispute
+   * @returns Updated dispute, including the response
+   * @throws ForbiddenException if the caller is not a party, or opened the dispute
+   * @throws NotFoundException if the escrow or dispute does not exist
+   * @throws ConflictException if a response exists or the dispute is closed
+   * @authentication Requires valid SEP-10 JWT (buyer or vendor)
+   * @rateLimit 5 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: "Respond to a dispute as the party that didn't open it",
+  })
+  @ApiCreatedResponse({
+    description: 'Response recorded; the admin is notified.',
+    type: DisputeResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Forbidden — caller is not the buyer or vendor, or opened the dispute.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow or dispute not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Conflict — a response was already recorded or the dispute is no longer open.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/dispute/response')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 5, ttl: THROTTLE_WINDOW_MS } })
+  respondToDispute(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RespondDisputeDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<BuyerDisputeService['respondToDispute']> {
+    return this.buyerDisputeService.respondToDispute(id, user.address, dto);
+  }
+
+  /**
+   * Lists the dispute's message thread (#1395).
+   *
+   * @param id - UUID of the escrow
+   * @param user - Authenticated buyer or vendor
+   * @returns Messages, oldest first
+   * @throws ForbiddenException if the caller is neither the buyer nor the vendor
+   * @throws NotFoundException if the escrow or dispute does not exist
+   * @authentication Requires valid SEP-10 JWT (buyer or vendor)
+   * @rateLimit 30 requests per 60 seconds
+   */
+  @ApiOperation({ summary: 'List messages in the dispute thread' })
+  @ApiOkResponse({
+    description: 'Messages, oldest first.',
+    type: [DisputeMessageResponseDto],
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — caller is not the buyer or vendor.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow or dispute not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Get(':id/dispute/messages')
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
+  getDisputeMessages(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<BuyerDisputeService['getDisputeMessages']> {
+    return this.buyerDisputeService.getDisputeMessages(id, user.address);
+  }
+
+  /**
+   * Posts a message to the dispute thread (#1395).
+   *
+   * @param id - UUID of the escrow
+   * @param dto - Message body (up to 2000 characters, sanitised)
+   * @param user - Authenticated buyer or vendor
+   * @returns The stored message
+   * @throws ForbiddenException if the caller is neither the buyer nor the vendor
+   * @throws NotFoundException if the escrow or dispute does not exist
+   * @throws ConflictException once the dispute is resolved or otherwise closed
+   * @authentication Requires valid SEP-10 JWT (buyer or vendor)
+   * @rateLimit 10 requests per 60 seconds
+   */
+  @ApiOperation({ summary: 'Post a message to the dispute thread' })
+  @ApiCreatedResponse({
+    description:
+      'Message stored. Other participants are emailed, at most once per thread per 10 minutes.',
+    type: DisputeMessageResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — caller is not the buyer or vendor.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow or dispute not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — the dispute is closed to new messages.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/dispute/messages')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
+  postDisputeMessage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PostDisputeMessageDto,
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<BuyerDisputeService['postDisputeMessage']> {
+    return this.buyerDisputeService.postDisputeMessage(
+      id,
+      user.address,
+      dto.body,
+    );
+  }
+
+  /**
+   * Duplicates an existing escrow with a new item reference.
+   * Copies item name, amount, currency and description to a new CREATED escrow.
+   * Only the vendor who created the original escrow can duplicate it.
+   *
+   * @param id - UUID of the escrow to duplicate
+   * @param dto - New item reference and optional buyer address
+   * @param user - Authenticated vendor making the request
+   * @returns Created escrow record with payment URL
+   * @throws ForbiddenException if caller is not the escrow vendor
+   * @throws NotFoundException if escrow does not exist
+   * @throws ConflictException if duplicate item reference exists
+   * @throws UnauthorizedException if Bearer token is missing or invalid
+   * @authentication Requires valid SEP-10 JWT (vendor)
+   * @rateLimit 10 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: 'Duplicate an escrow as a new one',
+    description:
+      'Creates a new CREATED escrow copying item name, amount, currency and description from an existing escrow',
+  })
+  @ApiCreatedResponse({
+    description: 'Escrow duplicated successfully.',
+    type: EscrowWithPaymentUrlResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the escrow vendor.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — duplicate item reference.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/duplicate')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
+  duplicateEscrow(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DuplicateEscrowDto,
+    @CurrentUser() user: AuthUser,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ): ReturnType<EscrowService['duplicateEscrow']> {
+    if (!idempotencyKey || !isUUID(idempotencyKey)) {
+      throw new BadRequestException(
+        'Idempotency-Key header is required and must be a valid UUID',
+      );
+    }
+    return this.escrowService.duplicateEscrow(
+      id,
+      dto,
+      user.address,
+      idempotencyKey,
+    );
+  }
+
+  /**
+   * Creates a review for a completed or released escrow.
+   * Reviews can only be created by the buyer within 30 days of completion.
+   * Each escrow can only be reviewed once.
+   *
+   * @param id - UUID of the escrow to review
+   * @param dto - Review details (rating 1-5 and optional comment)
+   * @param user - Authenticated buyer making the request
+   * @returns Created review record
+   * @throws ForbiddenException if caller is not the buyer
+   * @throws BadRequestException if escrow is not COMPLETED or RELEASED, or review window expired
+   * @throws ConflictException if review already exists
+   * @throws NotFoundException if escrow does not exist
+   * @throws UnauthorizedException if Bearer token is missing or invalid
+   * @authentication Requires valid SEP-10 JWT (buyer)
+   * @rateLimit 10 requests per 60 seconds
+   */
+  @ApiOperation({
+    summary: 'Create a review for a completed escrow',
+    description:
+      'Buyers can rate and review completed or released escrows within 30 days',
+  })
+  @ApiCreatedResponse({
+    description: 'Review created successfully.',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Validation error or invalid escrow state.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Unauthorized.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'Forbidden — not the buyer.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Escrow not found.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 409,
+    description: 'Conflict — review already exists.',
+    type: ErrorResponseDto,
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Too many requests.',
+    type: ErrorResponseDto,
+  })
+  @ApiBearerAuth()
+  @Post(':id/review')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(JwtGuard)
+  @Throttle({ default: { limit: 10, ttl: THROTTLE_WINDOW_MS } })
+  async createReview(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateReviewDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.escrowService.createReview(id, user.address, dto);
   }
 }

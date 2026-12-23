@@ -44,11 +44,14 @@ export class AdminStatsService {
       return cached;
     }
 
-    const [totals, totalDisputes, openDisputes] = await Promise.all([
-      this.stats.collectTotals(createdAtFilter),
-      this.stats.countDisputes(),
-      this.stats.countOpenDisputes(OPEN_DISPUTE_STATUSES),
-    ]);
+    const [totals, totalDisputes, openDisputes, fulfilmentSpeed, deliverySpeed] =
+      await Promise.all([
+        this.stats.collectTotals(createdAtFilter),
+        this.stats.countDisputes(),
+        this.stats.countOpenDisputes(OPEN_DISPUTE_STATUSES),
+        this.stats.getFulfilmentSpeedStats(createdAtFilter),
+        this.stats.getDeliverySpeedStats(createdAtFilter),
+      ]);
 
     const totalEscrows = totals.stateGroups.reduce(
       (sum, group) => sum + group._count,
@@ -73,6 +76,10 @@ export class AdminStatsService {
       totalDisputes,
       openDisputes,
       averageEscrowAmount,
+      medianFulfilmentHours: fulfilmentSpeed.median,
+      p90FulfilmentHours: fulfilmentSpeed.p90,
+      medianDeliveryHours: deliverySpeed.median,
+      p90DeliveryHours: deliverySpeed.p90,
     };
     await this.cache?.set(cacheKey, result, this.cacheTtlSeconds);
     return result;

@@ -5,6 +5,9 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
+  HttpCode,
+  HttpStatus,
   Query,
   Res,
   UseGuards,
@@ -30,6 +33,11 @@ import { AdminAuditLogPaginatedResponseDto } from './dto/admin-audit-log-paginat
 import { EscrowResponseDto } from '../../escrow/dto/escrow-response.dto';
 import { AdminDisputesQueryDto } from './dto/admin-disputes-query.dto';
 import { AdminAuditLogQueryDto } from './dto/admin-audit-log-query.dto';
+import { DisputeResponseDto } from '../../escrow/dto/dispute-response.dto';
+import { PostDisputeMessageDto } from '../../dispute/dto/post-dispute-message.dto';
+import { DisputeMessageResponseDto } from '../../dispute/dto/dispute-message-response.dto';
+import { AdminDisputeStatsQueryDto } from './dto/admin-dispute-stats-query.dto';
+import { AdminDisputeStatsResponseDto } from './dto/admin-dispute-stats-response.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -66,8 +74,28 @@ export class DisputeController {
     return this.disputeService.getDisputes(query);
   }
 
+  @ApiOperation({ summary: 'Get admin dispute workload statistics' })
+  @ApiResponse({
+    status: 200,
+    description: 'Database-aggregated dispute statistics returned.',
+    type: AdminDisputeStatsResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid date range.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Get('disputes/stats')
+  getDisputeStats(
+    @Query() query: AdminDisputeStatsQueryDto,
+  ): ReturnType<DisputeService['getDisputeStats']> {
+    return this.disputeService.getDisputeStats(query);
+  }
+
   @ApiOperation({ summary: 'Get dispute detail (admin only)' })
-  @ApiResponse({ status: 200, description: 'Dispute and escrow detail returned.' })
+  @ApiResponse({
+    status: 200,
+    description: 'Dispute and escrow detail returned.',
+  })
   @ApiResponse({ status: 404, description: 'Dispute not found.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('disputes/:id')
@@ -109,15 +137,123 @@ export class DisputeController {
     @Body() dto: ResolveDisputeDto,
     @CurrentUser() admin: AuthUser,
   ): ReturnType<DisputeService['resolve']> {
-    const result = await this.disputeService.resolve(id, dto.resolution);
+    const result = await this.disputeService.resolve(
+      id,
+      dto.resolution,
+      admin.address,
+      dto.note,
+    );
     await this.auditLogService.append({
       action: 'DISPUTE_RESOLVED',
       adminAddress: admin.address,
       entityType: 'escrow',
       entityId: id,
-      details: { resolution: dto.resolution },
+      details: { resolution: dto.resolution, noteProvided: Boolean(dto.note) },
     });
     return result;
+  }
+
+  /**
+   * Marks an OPEN dispute as UNDER_REVIEW so other admins can see it has
+   * been picked up (#1392).
+   *
+   * @param id Dispute id.
+   * @param admin Authenticated admin taking the dispute.
+   * @returns The updated dispute.
+   * @throws NotFoundException if the dispute does not exist.
+   * @throws ConflictException if the dispute is not OPEN.
+   */
+  @ApiOperation({ summary: 'Move an OPEN dispute to UNDER_REVIEW' })
+  @ApiResponse({
+    status: 200,
+    description: 'Dispute moved to UNDER_REVIEW.',
+    type: DisputeResponseDto,
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Dispute not found.' })
+  @ApiResponse({ status: 409, description: 'Dispute is not OPEN.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Patch('disputes/:id/review')
+  async markUnderReview(
+    @Param('id') id: string,
+    @CurrentUser() admin: AuthUser,
+  ): ReturnType<DisputeService['markUnderReview']> {
+    const dispute = await this.disputeService.markUnderReview(
+      id,
+      admin.address,
+    );
+    await this.auditLogService.append({
+      action: 'DISPUTE_UNDER_REVIEW',
+      adminAddress: admin.address,
+      entityType: 'dispute',
+      entityId: id,
+      details: { escrowId: dispute.escrowId, previousStatus: 'OPEN' },
+    });
+    return dispute;
+  }
+
+  /**
+   * Lists a dispute's message thread (#1395).
+   *
+   * @param id Dispute id.
+   * @returns Messages, oldest first.
+   * @throws NotFoundException if the dispute does not exist.
+   */
+  @ApiOperation({ summary: 'List messages in a dispute thread (admin)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Messages, oldest first.',
+    type: [DisputeMessageResponseDto],
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Dispute not found.' })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 30, ttl: THROTTLE_WINDOW_MS } })
+  @Get('disputes/:id/messages')
+  async getDisputeMessages(
+    @Param('id') id: string,
+  ): ReturnType<DisputeService['getMessages']> {
+    return this.disputeService.getMessages(id);
+  }
+
+  /**
+   * Posts an admin message to a dispute thread (#1395).
+   *
+   * @param id Dispute id.
+   * @param dto Message body.
+   * @param admin Authenticated admin author.
+   * @returns The stored message.
+   * @throws NotFoundException if the dispute does not exist.
+   * @throws ConflictException once the dispute is closed.
+   */
+  @ApiOperation({ summary: 'Post a message to a dispute thread (admin)' })
+  @ApiResponse({
+    status: 201,
+    description:
+      'Message stored. The buyer and vendor are emailed, at most once per thread per 10 minutes.',
+    type: DisputeMessageResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Validation error.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @ApiResponse({ status: 403, description: 'Admin access required.' })
+  @ApiResponse({ status: 404, description: 'Dispute not found.' })
+  @ApiResponse({
+    status: 409,
+    description: 'Dispute is closed to new messages.',
+  })
+  @ApiResponse({ status: 429, description: 'Too many requests.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Post('disputes/:id/messages')
+  @HttpCode(HttpStatus.CREATED)
+  async postDisputeMessage(
+    @Param('id') id: string,
+    @Body() dto: PostDisputeMessageDto,
+    @CurrentUser() admin: AuthUser,
+  ): ReturnType<DisputeService['postMessage']> {
+    return this.disputeService.postMessage(id, admin.address, dto.body);
   }
 
   /**

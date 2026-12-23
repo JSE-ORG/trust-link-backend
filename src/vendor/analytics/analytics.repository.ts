@@ -24,6 +24,16 @@ export interface ShippingAndDeliveryTimes {
   averageHoursToDeliver: number | null;
 }
 
+/** One (item, currency) row from {@link AnalyticsRepository.getTopItems}. */
+export interface TopItemRow {
+  itemRef: string;
+  itemName: string;
+  itemCompletedCount: number | string | bigint;
+  currency: string;
+  currencyCount: number | string | bigint;
+  currencyTotal: Prisma.Decimal | number | string;
+}
+
 /** Escrow volume for one currency, matching the admin stats shape. */
 export interface VendorCurrencyVolume {
   currency: string;
@@ -192,6 +202,57 @@ export class AnalyticsRepository {
   }
 
   /**
+   * Best-selling items for the vendor (#1431), computed in SQL.
+   *
+   * Only COMPLETED and RELEASED escrows count. The top `limit` items are
+   * ranked by completed escrow count (ties broken by itemRef), and every row
+   * returned is one (item, currency) pair, so currencies are never summed
+   * together. The item name is taken from the most recently created escrow
+   * with that itemRef. Rows come back in ranking order.
+   */
+  async getTopItems(
+    vendorAddress: string,
+    createdAt?: { gte?: Date; lte?: Date; lt?: Date },
+    limit: number = 10,
+  ): Promise<TopItemRow[]> {
+    return this.prisma.$queryRaw<TopItemRow[]>`
+      WITH completed AS (
+        SELECT "itemRef", "itemName", "currency", "amount", "createdAt"
+        FROM "Escrow"
+        WHERE "vendorAddress" = ${vendorAddress}
+          AND "state" IN ('COMPLETED', 'RELEASED')
+          ${createdAt?.gte ? Prisma.sql`AND "createdAt" >= ${createdAt.gte}` : Prisma.empty}
+          ${createdAt?.lte ? Prisma.sql`AND "createdAt" <= ${createdAt.lte}` : Prisma.empty}
+          ${createdAt?.lt ? Prisma.sql`AND "createdAt" < ${createdAt.lt}` : Prisma.empty}
+      ),
+      ranked AS (
+        SELECT "itemRef", COUNT(*) AS "itemCompletedCount"
+        FROM completed
+        GROUP BY "itemRef"
+        ORDER BY COUNT(*) DESC, "itemRef" ASC
+        LIMIT ${limit}
+      ),
+      latest AS (
+        SELECT DISTINCT ON ("itemRef") "itemRef", "itemName"
+        FROM completed
+        ORDER BY "itemRef", "createdAt" DESC
+      )
+      SELECT
+        r."itemRef",
+        l."itemName",
+        r."itemCompletedCount",
+        c."currency",
+        COUNT(*) AS "currencyCount",
+        COALESCE(SUM(c."amount"), 0) AS "currencyTotal"
+      FROM ranked r
+      JOIN latest l ON l."itemRef" = r."itemRef"
+      JOIN completed c ON c."itemRef" = r."itemRef"
+      GROUP BY r."itemRef", l."itemName", r."itemCompletedCount", c."currency"
+      ORDER BY r."itemCompletedCount" DESC, r."itemRef" ASC, c."currency" ASC
+    `;
+  }
+
+  /**
    * Retrieves the vendor's configured tracking notification channels, or null if no settings row exists.
    */
   async findNotificationChannels(
@@ -206,5 +267,63 @@ export class AnalyticsRepository {
       });
 
     return trackingSettings?.notificationChannels ?? null;
+  }
+
+  /**
+   * Retrieves funnel data showing count of escrows at each lifecycle stage.
+   * Uses createdAt, fundedAt, shippedAt, deliveredAt, completedAt for the funnel calculation.
+   */
+  async getFunnelCounts(
+    vendorAddress: string,
+    createdAtRange?: { gte?: Date; lte?: Date; lt?: Date },
+  ): Promise<{
+    created: number;
+    funded: number;
+    shipped: number;
+    delivered: number;
+    completed: number;
+    cancelled: number;
+    disputed: number;
+  }> {
+    const whereClause: Prisma.EscrowWhereInput = {
+      vendorAddress,
+      ...(createdAtRange ? { createdAt: createdAtRange } : {}),
+    };
+
+    const [created, funded, shipped, delivered, completed, cancelled, disputed] =
+      await Promise.all([
+        this.prisma.escrow.count({ where: whereClause }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, fundedAt: { not: null } },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, shippedAt: { not: null } },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, deliveredAt: { not: null } },
+        }),
+        this.prisma.escrow.count({
+          where: {
+            ...whereClause,
+            state: { in: ['COMPLETED', 'RELEASED'] },
+          },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, state: 'CANCELLED' },
+        }),
+        this.prisma.escrow.count({
+          where: { ...whereClause, state: 'DISPUTED' },
+        }),
+      ]);
+
+    return {
+      created,
+      funded,
+      shipped,
+      delivered,
+      completed,
+      cancelled,
+      disputed,
+    };
   }
 }

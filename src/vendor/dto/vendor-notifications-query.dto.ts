@@ -28,6 +28,9 @@ export enum NotificationTypeEnum {
   CANCELLED = 'CANCELLED',
   DELAYED = 'DELAYED',
   EXCEPTION = 'EXCEPTION',
+  DISPUTE_RESPONSE = 'DISPUTE_RESPONSE',
+  DISPUTE_MESSAGE = 'DISPUTE_MESSAGE',
+  STALLED = 'STALLED',
 }
 
 export class VendorNotificationsQueryDto {

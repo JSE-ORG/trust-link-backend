@@ -28,12 +28,18 @@ export class BuyerEscrowController {
   constructor(private readonly escrowService: EscrowService) {}
 
   @ApiOperation({ summary: 'Get buyer escrow summary' })
-  @ApiResponse({ status: 200, description: 'Buyer escrow summary returned.', type: BuyerSummaryDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Buyer escrow summary returned.',
+    type: BuyerSummaryDto,
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized.' })
   @ApiResponse({ status: 429, description: 'Too many requests.' })
   @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
   @Get('summary')
-  getSummary(@CurrentUser() user: AuthUser): ReturnType<EscrowService['getBuyerSummary']> {
+  getSummary(
+    @CurrentUser() user: AuthUser,
+  ): ReturnType<EscrowService['getBuyerSummary']> {
     return this.escrowService.getBuyerSummary(user.address);
   }
 

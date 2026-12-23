@@ -4,6 +4,7 @@ export const ESCROW_CSV_COLUMNS = [
   'id',
   'itemName',
   'itemRef',
+  'vendorNote',
   'amount',
   'currency',
   'state',
@@ -42,7 +43,10 @@ export const ADMIN_ESCROW_CSV_COLUMNS = [
   'deliveredAt',
 ] as const;
 
-type EscrowCsvColumn = (typeof ADMIN_ESCROW_CSV_COLUMNS)[number];
+type EscrowCsvColumn =
+  | (typeof ESCROW_CSV_COLUMNS)[number]
+  | (typeof BUYER_ESCROW_CSV_COLUMNS)[number]
+  | (typeof ADMIN_ESCROW_CSV_COLUMNS)[number];
 
 /**
  * Formats one CSV cell. A leading `=`, `+`, `-`, `@`, tab or carriage return

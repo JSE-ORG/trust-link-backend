@@ -9,6 +9,8 @@ import { ContractService } from '../../stellar/contract.service';
 import { DisputeRepository } from '../../dispute/dispute.repository';
 import { ConfigService } from '../../config/config.service';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { DisputeMessageService } from '../../dispute/dispute-message.service';
+import type { DisputeRecord } from '../../prisma/prisma.service';
 
 const VENDOR = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 const BUYER = 'GCEZWKCA5VLDNRLN3RPRJMRZOX3Z6G5CHCGSNFHEYVXM3XOJMDS674JZ';
@@ -17,6 +19,7 @@ function makeService() {
   const disputeRepository = {
     findMany: jest.fn().mockResolvedValue([]),
     count: jest.fn().mockResolvedValue(0),
+    getStats: jest.fn(),
     findFirst: jest.fn(),
     update: jest.fn(),
   } as unknown as jest.Mocked<DisputeRepository>;
@@ -27,6 +30,7 @@ function makeService() {
     disputeRepository,
     {} as ConfigService,
     {} as NotificationsService,
+    {} as DisputeMessageService,
   );
   return { service, disputeRepository };
 }
@@ -104,6 +108,92 @@ describe('DisputeService.getDisputes (issue #1295)', () => {
     });
     expect(disputeRepository.count).toHaveBeenCalledWith(expectedWhere);
     expect(result.total).toBe(3);
+  });
+
+  it('sorts by escrow amount, applies minAmount, and includes ageHours', async () => {
+    const { service, disputeRepository } = makeService();
+    const createdAt = new Date(Date.now() - 3.5 * 60 * 60 * 1000);
+    disputeRepository.findMany.mockResolvedValue([
+      { id: 'd1', createdAt } as DisputeRecord,
+    ]);
+
+    const result = await service.getDisputes({
+      sort: 'amount',
+      direction: 'asc',
+      minAmount: 25,
+    });
+
+    expect(disputeRepository.findMany).toHaveBeenCalledWith({
+      where: { escrow: { amount: { gte: 25 } } },
+      orderBy: { escrow: { amount: 'asc' } },
+      skip: 0,
+      take: 20,
+    });
+    expect(result.data[0]?.ageHours).toBeCloseTo(3.5, 1);
+  });
+
+  it('keeps legacy sort direction values working', async () => {
+    const { service, disputeRepository } = makeService();
+
+    await service.getDisputes({ sort: 'asc' });
+
+    expect(disputeRepository.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { createdAt: 'asc' } }),
+    );
+  });
+
+  it('validates amount sorting and positive minimum amounts', async () => {
+    const valid = plainToInstance(AdminDisputesQueryDto, {
+      sort: 'amount',
+      direction: 'asc',
+      minAmount: '0.25',
+    });
+    expect(await validate(valid)).toHaveLength(0);
+
+    const invalid = plainToInstance(AdminDisputesQueryDto, {
+      sort: 'amount',
+      minAmount: '0',
+    });
+    expect((await validate(invalid)).map((error) => error.property)).toContain(
+      'minAmount',
+    );
+  });
+
+  it('delegates statistics with validated date bounds', async () => {
+    const { service, disputeRepository } = makeService();
+    const stats = {
+      countsByStatus: {
+        OPEN: 0,
+        UNDER_REVIEW: 0,
+        RESOLVED: 0,
+        CANCELLED: 0,
+        ABANDONED: 0,
+      },
+      openDisputeAgeHours: { median: null, p90: null },
+      medianResolutionHoursLast30Days: null,
+      resolutionOutcomes: { release: 0, refund: 0 },
+    };
+    disputeRepository.getStats.mockResolvedValue(stats);
+
+    await expect(
+      service.getDisputeStats({ from: '2026-05-01', to: '2026-05-02' }),
+    ).resolves.toBe(stats);
+    expect(disputeRepository.getStats).toHaveBeenCalledWith(
+      {
+        gte: new Date('2026-05-01T00:00:00.000Z'),
+        lt: new Date('2026-05-03T00:00:00.000Z'),
+      },
+      expect.any(Date),
+    );
+  });
+
+  it('rejects reversed statistics date bounds before querying the repository', async () => {
+    const { service, disputeRepository } = makeService();
+
+    await expect(
+      service.getDisputeStats({ from: '2026-05-10', to: '2026-05-01' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(disputeRepository.getStats).not.toHaveBeenCalled();
   });
 
   it('treats date-only `to` as inclusive of the entire UTC day', async () => {

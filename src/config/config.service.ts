@@ -36,6 +36,8 @@ export interface Config {
   ADMIN_ADDRESS: string;
   ADMIN_NOTIFICATION_EMAIL?: string;
   ADMIN_DAILY_SUMMARY_HOUR?: number;
+  /** Validated threshold for the daily stale-dispute escalation worker. */
+  DISPUTE_ESCALATION_HOURS: number;
   AUTO_RELEASE_SOURCE_ADDRESS?: string;
   NODE_ENV: 'development' | 'production' | 'test';
   SENDGRID_API_KEY?: string;
@@ -59,6 +61,11 @@ export interface Config {
   SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY?: string;
   SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY?: string;
   SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY?: string;
+  /** Admin alert when the other party responds to a dispute (#1394). */
+  SENDGRID_TEMPLATE_DISPUTE_RESPONSE?: string;
+  /** New message in a dispute thread (#1395). */
+  SENDGRID_TEMPLATE_DISPUTE_MESSAGE?: string;
+  SENDGRID_TEMPLATE_STALLED?: string;
   TWILIO_ACCOUNT_SID?: string;
   TWILIO_AUTH_TOKEN?: string;
   TWILIO_FROM_NUMBER?: string;
@@ -139,6 +146,7 @@ export class ConfigService {
         'ADMIN_DAILY_SUMMARY_HOUR',
         { infer: true },
       ),
+      DISPUTE_ESCALATION_HOURS: this.get('DISPUTE_ESCALATION_HOURS'),
       AUTO_RELEASE_SOURCE_ADDRESS: this.nestConfigService.get(
         'AUTO_RELEASE_SOURCE_ADDRESS',
         { infer: true },
@@ -206,6 +214,18 @@ export class ConfigService {
       ),
       SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY: this.nestConfigService.get(
         'SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_DISPUTE_RESPONSE: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_DISPUTE_RESPONSE',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_DISPUTE_MESSAGE: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_DISPUTE_MESSAGE',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_STALLED: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_STALLED',
         { infer: true },
       ),
       TWILIO_ACCOUNT_SID: this.nestConfigService.get('TWILIO_ACCOUNT_SID', {

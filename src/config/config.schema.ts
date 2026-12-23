@@ -240,6 +240,18 @@ export const configValidationSchema = Joi.object({
       'number.max':
         'Config validation error: ADMIN_DAILY_SUMMARY_HOUR must be between 0 and 23',
     }),
+  DISPUTE_ESCALATION_HOURS: Joi.number()
+    .integer()
+    .positive()
+    .default(72)
+    .messages({
+      'number.base':
+        'Config validation error: DISPUTE_ESCALATION_HOURS must be a positive integer',
+      'number.integer':
+        'Config validation error: DISPUTE_ESCALATION_HOURS must be a positive integer',
+      'number.positive':
+        'Config validation error: DISPUTE_ESCALATION_HOURS must be a positive integer',
+    }),
   AUTO_RELEASE_SOURCE_ADDRESS: stellarPublicKey.optional(),
   SUPPORTED_CURRENCIES: Joi.string()
     .pattern(/^[A-Za-z0-9]{3,12}(\s*,\s*[A-Za-z0-9]{3,12})*$/)
@@ -284,6 +296,9 @@ export const configValidationSchema = Joi.object({
   SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY: sendGridTemplateId,
   SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY: sendGridTemplateId,
   SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY: Joi.string().optional(),
+  SENDGRID_TEMPLATE_DISPUTE_RESPONSE: sendGridTemplateId,
+  SENDGRID_TEMPLATE_DISPUTE_MESSAGE: sendGridTemplateId,
+  SENDGRID_TEMPLATE_STALLED: sendGridTemplateId,
   TWILIO_ACCOUNT_SID: Joi.string().optional(),
   TWILIO_AUTH_TOKEN: Joi.string().optional(),
   TWILIO_FROM_NUMBER: Joi.string()
@@ -446,4 +461,8 @@ export const configValidationSchema = Joi.object({
   // Retention window for SENT and FAILED notification rows (they hold the
   // recipient and message). PENDING rows are never pruned. Default: 180 days.
   NOTIFICATION_RETENTION_DAYS: Joi.number().integer().min(1).default(180),
+  // TTL (days) for unfunded escrows before they are automatically cancelled.
+  // Escrows in CREATED state with no contractEscrowId are cancelled after this period.
+  // Default: 14 days.
+  UNFUNDED_ESCROW_TTL_DAYS: Joi.number().integer().min(1).default(14),
 });

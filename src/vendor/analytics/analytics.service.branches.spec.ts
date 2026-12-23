@@ -49,6 +49,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToDeliver: null,
       }),
       getVolumeByCurrency: jest.fn().mockResolvedValue([]),
+      getTopItems: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -66,6 +67,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToDeliver: null,
       }),
       getVolumeByCurrency: jest.fn().mockResolvedValue([]),
+      getTopItems: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -95,6 +97,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToDeliver: null,
       }),
       getVolumeByCurrency: jest.fn().mockResolvedValue([]),
+      getTopItems: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -111,6 +114,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToDeliver: 12.3,
       }),
       getVolumeByCurrency: jest.fn().mockResolvedValue([]),
+      getTopItems: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -140,6 +144,7 @@ describe('AnalyticsService.getTransactionStats', () => {
         averageHoursToDeliver: null,
       }),
       getVolumeByCurrency: jest.fn().mockResolvedValue([]),
+      getTopItems: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<AnalyticsRepository>;
     const svc = makeService(repo);
 
@@ -224,5 +229,129 @@ describe('AnalyticsService.getDailyVolumeChart interval bucketing', () => {
     ]);
     expect(res.data[1].totalVolume).toBe(500);
     expect(res.data[2].totalVolume).toBe(0);
+  });
+});
+
+describe('AnalyticsService.getTransactionStats topItems (issue #1431)', () => {
+  function topItemRow(
+    itemRef: string,
+    itemName: string,
+    itemCompletedCount: number,
+    currency: string,
+    currencyCount: number,
+    currencyTotal: string,
+  ) {
+    return {
+      itemRef,
+      itemName,
+      itemCompletedCount,
+      currency,
+      currencyCount,
+      currencyTotal,
+    };
+  }
+
+  function repoWithTopItems(
+    rows: ReturnType<typeof topItemRow>[],
+  ): jest.Mocked<AnalyticsRepository> {
+    return {
+      getEscrowStateGroups: jest.fn().mockResolvedValue([]),
+      findNotificationChannels: jest.fn().mockResolvedValue(null),
+      getAverageShippingAndDeliveryTimes: jest.fn().mockResolvedValue({
+        averageHoursToShip: null,
+        averageHoursToDeliver: null,
+      }),
+      getVolumeByCurrency: jest.fn().mockResolvedValue([]),
+      getTopItems: jest.fn().mockResolvedValue(rows),
+    } as unknown as jest.Mocked<AnalyticsRepository>;
+  }
+
+  it('returns an empty list when the vendor has no completed escrows', async () => {
+    const svc = makeService(repoWithTopItems([]));
+
+    const { stats } = await svc.getTransactionStats('VENDOR');
+    expect(stats.topItems).toEqual([]);
+  });
+
+  it('keeps currencies apart within one item and never sums them together', async () => {
+    const svc = makeService(
+      repoWithTopItems([
+        topItemRow('SKU-1', 'Jacket', 3, 'USDC', 2, '150.5'),
+        topItemRow('SKU-1', 'Jacket', 3, 'EURC', 1, '40'),
+      ]),
+    );
+
+    const { stats } = await svc.getTransactionStats('VENDOR');
+    expect(stats.topItems).toEqual([
+      {
+        itemRef: 'SKU-1',
+        itemName: 'Jacket',
+        completedCount: 3,
+        volumeByCurrency: [
+          { currency: 'USDC', count: 2, total: 150.5 },
+          { currency: 'EURC', count: 1, total: 40 },
+        ],
+      },
+    ]);
+  });
+
+  it('keeps the repository ranking order and does not re-sort items', async () => {
+    const svc = makeService(
+      repoWithTopItems([
+        topItemRow('SKU-B', 'Mug', 5, 'USD', 5, '50'),
+        topItemRow('SKU-A', 'Lamp', 2, 'USD', 2, '400'),
+      ]),
+    );
+
+    const { stats } = await svc.getTransactionStats('VENDOR');
+    expect(stats.topItems.map((item) => item.itemRef)).toEqual([
+      'SKU-B',
+      'SKU-A',
+    ]);
+  });
+
+  it('uses the item name from the repository row and converts totals exactly', async () => {
+    const svc = makeService(
+      repoWithTopItems([
+        topItemRow('SKU-9', 'Latest Name', 2, 'USDC', 2, '0.1'),
+        topItemRow('SKU-9', 'Latest Name', 2, 'USDC', 2, '0.1'),
+      ]),
+    );
+
+    const { stats } = await svc.getTransactionStats('VENDOR');
+    expect(stats.topItems[0].itemName).toBe('Latest Name');
+    // Two rows for the same item and currency are kept as given, each exact.
+    expect(stats.topItems[0].volumeByCurrency).toHaveLength(2);
+    expect(stats.topItems[0].volumeByCurrency[0].total).toBe(0.1);
+  });
+
+  it('lists at most 10 items even if the repository returns more', async () => {
+    const rows = Array.from({ length: 12 }, (_, i) =>
+      topItemRow(`SKU-${i}`, `Item ${i}`, 12 - i, 'USD', 1, '10'),
+    );
+    const svc = makeService(repoWithTopItems(rows));
+
+    const { stats } = await svc.getTransactionStats('VENDOR');
+    expect(stats.topItems).toHaveLength(10);
+    expect(stats.topItems[9].itemRef).toBe('SKU-9');
+  });
+
+  it('passes the requested range and the 10-item limit to the repository', async () => {
+    const repo = repoWithTopItems([]);
+    const svc = makeService(repo);
+
+    await svc.getTransactionStats('VENDOR', {
+      from: '2026-05-01',
+      to: '2026-05-31',
+    });
+
+    expect(repo.getTopItems).toHaveBeenCalledWith(
+      'VENDOR',
+      {
+        gte: new Date('2026-05-01'),
+        lt: new Date('2026-06-01T00:00:00.000Z'),
+      },
+      10,
+    );
   });
 });

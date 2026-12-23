@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   PrismaService,
@@ -10,7 +10,10 @@ import { CreateVendorProfileDto } from './dto/create-vendor-profile.dto';
 import { UpdateVendorProfileDto } from './dto/update-vendor-profile.dto';
 import { UpdateNotificationPreferencesDto } from './dto/update-notification-preferences.dto';
 import { NotificationPreferencesResponseDto } from './dto/notification-preferences-response.dto';
-import { DEFAULT_NOTIFICATION_CHANNELS } from './vendor.constants';
+import {
+  DEFAULT_DELAY_THRESHOLD_HOURS,
+  DEFAULT_NOTIFICATION_CHANNELS,
+} from './vendor.constants';
 import { VENDOR_PROFILE_PLACEHOLDER_DESCRIPTION } from './vendor-profile.constants';
 
 /** Columns the admin vendor list can be sorted by (#1317). */
@@ -77,6 +80,11 @@ export class VendorProfileRepository {
     return this.prisma.vendorProfile.findUnique({ where: { address } });
   }
 
+  /** Returns the vendor profile that holds `handle`, or null if no vendor has it (#1425). */
+  findByHandle(handle: string): Promise<VendorProfileRecord | null> {
+    return this.prisma.vendorProfile.findUnique({ where: { handle } });
+  }
+
   /** Creates or updates a vendor profile — safe to call without checking existence first. */
   upsert(
     address: string,
@@ -116,15 +124,33 @@ export class VendorProfileRepository {
     });
   }
 
-  /** Updates mutable fields on the vendor profile identified by address. */
-  update(
+  /**
+   * Updates mutable fields on the vendor profile identified by address.
+   *
+   * `handleChangedAt` is stored only when given, which the service does when
+   * the handle changes (#1425). A handle already held by another vendor fails
+   * the unique index; that is reported as a 409 rather than a 500, so two
+   * concurrent claims on one handle cannot both succeed.
+   */
+  async update(
     address: string,
     dto: UpdateVendorProfileDto,
+    handleChangedAt?: Date,
   ): Promise<VendorProfileRecord> {
-    return this.prisma.vendorProfile.update({
-      where: { address },
-      data: dto,
-    });
+    try {
+      return await this.prisma.vendorProfile.update({
+        where: { address },
+        data: handleChangedAt ? { ...dto, handleChangedAt } : dto,
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new ConflictException('Handle is already taken');
+      }
+      throw err;
+    }
   }
 
   async markEmailBouncing(address: string, bouncedAt: Date): Promise<void> {
@@ -189,12 +215,32 @@ export class VendorProfileRepository {
         ...(dto.webhookSecret !== undefined && {
           webhookSecret: dto.webhookSecret,
         }),
-        ...(dto.webhookEvents !== undefined && { webhookEvents: dto.webhookEvents }),
+        ...(dto.webhookEvents !== undefined && {
+          webhookEvents: dto.webhookEvents,
+        }),
       },
     });
 
     return {
       trackingSettings: toVendorTrackingSettingsRecord(trackingSettings),
+    };
+  }
+
+  /**
+   * The two settings the tracking poll needs to decide on a STALLED alert
+   * (#1378), with the schema defaults when the vendor has no settings row.
+   */
+  async findTrackingAlertSettings(
+    address: string,
+  ): Promise<{ delayThresholdHours: number; notifyOnDelay: boolean }> {
+    const settings = await this.prisma.vendorTrackingSettings.findUnique({
+      where: { vendorAddress: address },
+      select: { delayThresholdHours: true, notifyOnDelay: true },
+    });
+    return {
+      delayThresholdHours:
+        settings?.delayThresholdHours ?? DEFAULT_DELAY_THRESHOLD_HOURS,
+      notifyOnDelay: settings?.notifyOnDelay ?? true,
     };
   }
 
@@ -220,7 +266,8 @@ export class VendorProfileRepository {
       webhookUrl: settings?.webhookUrl ?? null,
       webhookEvents: settings?.webhookEvents ?? [],
       enableTracking: settings?.enableTracking ?? true,
-      delayThresholdHours: settings?.delayThresholdHours ?? 24,
+      delayThresholdHours:
+        settings?.delayThresholdHours ?? DEFAULT_DELAY_THRESHOLD_HOURS,
       deliveryConfirmation: settings?.deliveryConfirmation ?? true,
       trackingHistoryRetentionDays:
         settings?.trackingHistoryRetentionDays ?? 90,
@@ -434,5 +481,32 @@ export class VendorProfileRepository {
     }
 
     return counts;
+  }
+
+  /**
+   * Issue #1418 — Searches vendors by address or business name.
+   * Returns up to 10 matches. % and _ are matched literally.
+   *
+   * @param query Search term (3 to 100 characters)
+   * @returns Up to 10 matching vendors with address and businessName
+   */
+  async searchVendors(
+    query: string,
+  ): Promise<Array<{ address: string; businessName: string }>> {
+    const escaped = query.replace(/[%_]/g, '\\$&');
+    const results = await this.prisma.vendorProfile.findMany({
+      where: {
+        OR: [
+          { address: { contains: query, mode: 'insensitive' } },
+          { businessName: { contains: escaped, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        address: true,
+        businessName: true,
+      },
+      take: 10,
+    });
+    return results;
   }
 }

@@ -73,6 +73,29 @@ export class AuditLogRepository {
     return records.map(toAuditLogEntry);
   }
 
+  /**
+   * Returns audit entries for an escrow (and optionally its linked dispute),
+   * ordered oldest first for the admin timeline view.
+   */
+  async findByEntityForTimeline(
+    escrowId: string,
+    disputeId?: string | null,
+  ): Promise<AuditLogEntry[]> {
+    const where: Prisma.AuditLogWhereInput = disputeId
+      ? {
+          OR: [
+            { entityType: 'escrow', entityId: escrowId },
+            { entityType: 'dispute', entityId: disputeId },
+          ],
+        }
+      : { entityType: 'escrow', entityId: escrowId };
+    const records = await this.prisma.auditLog.findMany({
+      where,
+      orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }],
+    });
+    return records.map(toAuditLogEntry);
+  }
+
   /** Counts recorded actions matching the filter, for the page count alongside a page. */
   count(where?: Record<string, unknown>): Promise<number> {
     return this.prisma.auditLog.count({ where });

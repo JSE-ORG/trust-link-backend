@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { EscrowState } from '../../prisma/prisma.service';
+import { PublicVendorProfileDto } from '../../vendor/dto/public-vendor-profile.dto';
 
 /**
  * Public projection of an escrow record returned by GET /escrow/:id.
@@ -25,6 +26,19 @@ export class EscrowResponseDto {
     example: 'SKU-CAM-A7IV-001',
   })
   itemRef!: string;
+
+  @ApiPropertyOptional({
+    description: 'Detailed description of the item being escrowed.',
+    nullable: true,
+    example: 'Sony A7 IV with 24-105mm lens, black, in original packaging',
+  })
+  itemDescription?: string | null;
+
+  @ApiProperty({
+    description: 'Quantity of items.',
+    example: 1,
+  })
+  quantity!: number;
 
   @ApiProperty({
     description: 'Escrow amount in the given currency.',
@@ -59,6 +73,14 @@ export class EscrowResponseDto {
     example: 'TRK-1Z999AA10123456784',
   })
   trackingId!: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Array of proof of shipment URLs from the evidence bucket. Maximum 3 URLs.',
+    type: [String],
+    example: ['https://storage.example.com/proof-1.jpg'],
+  })
+  proofUrls?: string[];
 
   @ApiProperty({
     description:
@@ -100,6 +122,36 @@ export class EscrowResponseDto {
   })
   completedAt?: Date | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Timestamp the escrow was released to the vendor, or null if not released (#1402).',
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    example: '2026-05-22T14:32:00.000Z',
+  })
+  releasedAt?: Date | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Timestamp the escrow was refunded to the buyer, or null if not refunded (#1402).',
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    example: '2026-05-23T09:00:00.000Z',
+  })
+  refundedAt?: Date | null;
+
+  @ApiPropertyOptional({
+    description:
+      'When a DELIVERED escrow auto-releases to the vendor unless disputed: deliveredAt plus the auto-release window (48 hours). Null in every other state.',
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    example: '2026-05-22T14:32:00.000Z',
+  })
+  autoReleaseAt?: Date | null;
+
   @ApiProperty({
     description: 'Timestamp the escrow was created.',
     type: String,
@@ -115,4 +167,11 @@ export class EscrowResponseDto {
     example: '2026-05-20T14:32:00.000Z',
   })
   updatedAt!: Date;
+
+  @ApiPropertyOptional({
+    description: 'Vendor public profile (included when ?include=vendor is specified).',
+    type: PublicVendorProfileDto,
+    nullable: true,
+  })
+  vendor?: PublicVendorProfileDto | null;
 }

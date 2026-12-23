@@ -126,6 +126,6 @@ export class UpdateNotificationPreferencesDto {
   @ApiPropertyOptional({ enum: VENDOR_WEBHOOK_EVENTS, isArray: true })
   @IsOptional()
   @IsArray()
-  @IsIn(VENDOR_WEBHOOK_EVENTS as unknown as string[], { each: true })
+  @IsIn(VENDOR_WEBHOOK_EVENTS, { each: true })
   webhookEvents?: string[];
 }

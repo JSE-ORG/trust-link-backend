@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Optional } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { CacheService } from '../cache/cache.service';
 import { ConfigService } from '../config/config.service';
@@ -16,10 +21,12 @@ import {
   AUTO_RELEASE_REMINDER_LEAD_HOURS,
   AUTO_RELEASE_WINDOW_HOURS,
   ESCROW_CACHE_TTL_SECONDS,
+  MAX_TRACKING_CORRECTIONS,
   UNSHIPPED_FUNDED_REMINDER_HOURS,
 } from './escrow.constants';
 import {
   AutoReleaseEligibleResult,
+  EscrowActor,
   EscrowListFilter,
   EscrowWithDispute,
   EventsResult,
@@ -37,6 +44,8 @@ const ESCROW_DATE_FIELDS = [
   'fundedAt',
   'disputedAt',
   'completedAt',
+  'refundedAt',
+  'releasedAt',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -147,18 +156,44 @@ export class EscrowRepository {
     await this.invalidate(id);
   }
 
+  /**
+   * Appends a row to the EscrowEvent audit table, recording who caused the
+   * transition (#1460). `actor` is optional so legacy call sites keep working,
+   * but every transition path passes one.
+   */
+  private async writeEvent(
+    escrowId: string,
+    fromState: string | null,
+    toState: string,
+    actor?: EscrowActor,
+  ): Promise<void> {
+    await this.prisma.escrowEvent.create({
+      data: {
+        escrowId,
+        fromState,
+        toState,
+        actorType: actor?.type ?? null,
+        actorAddress: actor?.address ?? null,
+      },
+    });
+  }
+
   /** Persists a new escrow record with the given DTO fields and vendor address. */
-  create(dto: CreateEscrowDto, vendorAddress: string): Promise<EscrowRecord> {
-    return this.prisma.escrow
-      .create({
-        data: {
-          id: randomUUID(),
-          ...dto,
-          vendorAddress,
-          state: 'CREATED',
-        },
-      })
-      .then(toEscrowRecord);
+  async create(
+    dto: CreateEscrowDto,
+    vendorAddress: string,
+    actor?: EscrowActor,
+  ): Promise<EscrowRecord> {
+    const created = await this.prisma.escrow.create({
+      data: {
+        id: randomUUID(),
+        ...dto,
+        vendorAddress,
+        state: 'CREATED',
+      },
+    });
+    await this.writeEvent(created.id, null, 'CREATED', actor);
+    return toEscrowRecord(created);
   }
 
   /**
@@ -241,7 +276,9 @@ export class EscrowRepository {
    */
   async getBuyerSummary(
     buyerAddress: string,
-  ): Promise<Array<{ state: string; currency: string; count: number; total: number }>> {
+  ): Promise<
+    Array<{ state: string; currency: string; count: number; total: number }>
+  > {
     const rows = await this.prisma.escrow.groupBy({
       by: ['state', 'currency'],
       where: { buyerAddress },
@@ -257,7 +294,11 @@ export class EscrowRepository {
   }
 
   /** Updates the escrow state and invalidates its cache entry. */
-  async updateState(id: string, state: EscrowState): Promise<EscrowRecord> {
+  async updateState(
+    id: string,
+    state: EscrowState,
+    actor?: EscrowActor,
+  ): Promise<EscrowRecord> {
     const existing = await this.findById(id);
     const data: Prisma.EscrowUpdateInput = { state };
     if (state === 'FUNDED' && !existing?.fundedAt) {
@@ -271,6 +312,7 @@ export class EscrowRepository {
       where: { id },
       data,
     });
+    await this.writeEvent(id, existing?.state ?? null, state, actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -290,6 +332,19 @@ export class EscrowRepository {
     const result = await this.prisma.escrow.update({
       where: { id },
       data: { tags },
+    });
+    await this.invalidate(id);
+    return toEscrowRecord(result);
+  }
+
+  /** Stores a vendor-only note and invalidates the cached escrow record. */
+  async updateVendorNote(
+    id: string,
+    vendorNote: string | null,
+  ): Promise<EscrowRecord> {
+    const result = await this.prisma.escrow.update({
+      where: { id },
+      data: { vendorNote },
     });
     await this.invalidate(id);
     return toEscrowRecord(result);
@@ -370,13 +425,100 @@ export class EscrowRepository {
     id: string,
     trackingId: string,
     carrier: string | null = null,
-  ): Promise<EscrowRecord> {
-    const result = await this.prisma.escrow.update({
-      where: { id },
-      data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date() },
+    proofUrls: string[] = [],
+  ): Promise<{ changed: boolean; record?: EscrowRecord }> {
+    const result = await this.prisma.escrow.updateMany({
+      where: { id, state: 'FUNDED' },
+      data: { state: 'SHIPPED', trackingId, carrier, shippedAt: new Date(), proofUrls },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'SHIPPED', actor);
     await this.invalidate(id);
-    return toEscrowRecord(result);
+
+    if (result.count === 0) {
+      const current = await this.findById(id);
+      return { changed: false, record: current };
+    }
+
+    const updated = await this.findById(id);
+    return { changed: true, record: updated };
+  }
+
+  /**
+   * Replaces the tracking details for a shipped escrow and records the
+   * previous and new values in the same transaction. The conditional update
+   * enforces the correction limit even when concurrent requests race.
+   */
+  async correctTrackingNumber(
+    id: string,
+    trackingId: string,
+    carrier: string | null,
+    actor: EscrowActor,
+  ): Promise<EscrowRecord> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.escrow.findUnique({ where: { id } });
+      if (!existing) {
+        throw new NotFoundException(`Escrow ${id} not found`);
+      }
+      if (existing.state !== 'SHIPPED') {
+        throw new ConflictException(
+          `Cannot correct tracking details for an escrow in ${existing.state} state. Escrow must be in SHIPPED state.`,
+        );
+      }
+
+      const claimed = await tx.$queryRaw<Array<{ id: string }>>`
+        UPDATE "Escrow"
+        SET "trackingId" = ${trackingId},
+            "carrier" = ${carrier},
+            "trackingCheckedAt" = NULL,
+            "lastNotifiedTrackingStatus" = NULL,
+            "stallNotifiedCheckpointAt" = NULL,
+            "trackingCorrectionCount" = "trackingCorrectionCount" + 1,
+            "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "id" = ${id}
+          AND "state" = 'SHIPPED'
+          AND "trackingId" IS NOT DISTINCT FROM ${existing.trackingId}
+          AND "trackingCorrectionCount" < ${MAX_TRACKING_CORRECTIONS}
+        RETURNING "id"
+      `;
+
+      if (claimed.length === 0) {
+        throw new ConflictException(
+          `Tracking details for escrow ${id} changed concurrently or have already been corrected ${MAX_TRACKING_CORRECTIONS} times.`,
+        );
+      }
+
+      await tx.$executeRaw`
+        INSERT INTO "EscrowTrackingCorrection" (
+          "id",
+          "escrowId",
+          "previousTrackingId",
+          "trackingId",
+          "previousCarrier",
+          "carrier",
+          "actorType",
+          "actorAddress"
+        )
+        VALUES (
+          ${randomUUID()},
+          ${id},
+          ${existing.trackingId},
+          ${trackingId},
+          ${existing.carrier},
+          ${carrier},
+          ${actor.type},
+          ${actor.address ?? null}
+        )
+      `;
+
+      const record = await tx.escrow.findUnique({ where: { id } });
+      if (!record) {
+        throw new NotFoundException(`Escrow ${id} not found`);
+      }
+      return toEscrowRecord(record);
+    });
+
+    await this.invalidate(id);
+    return updated;
   }
 
   /** Records when the tracking carrier was last checked for an escrow. */
@@ -397,6 +539,37 @@ export class EscrowRepository {
    * notified, or clears it to null when the shipment leaves those states
    * (issue #1292).
    */
+  /**
+   * Claims the STALLED alert for one carrier checkpoint (#1378).
+   *
+   * Sets `stallNotifiedCheckpointAt` to `checkpointAt` only if the escrow is
+   * still SHIPPED and no alert was sent for that checkpoint yet, and returns
+   * whether this call made the change. A conditional update rather than a read
+   * then write, so a poll cycle and an admin refresh running together cannot
+   * both send the alert. A later checkpoint no longer matches the stored
+   * value, which re-arms the alert.
+   */
+  async claimStallNotification(
+    id: string,
+    checkpointAt: Date,
+  ): Promise<boolean> {
+    const result = await this.prisma.escrow.updateMany({
+      where: {
+        id,
+        state: 'SHIPPED',
+        OR: [
+          { stallNotifiedCheckpointAt: null },
+          { stallNotifiedCheckpointAt: { not: checkpointAt } },
+        ],
+      },
+      data: { stallNotifiedCheckpointAt: checkpointAt },
+    });
+    if (result.count > 0) {
+      await this.invalidate(id);
+    }
+    return result.count > 0;
+  }
+
   async updateLastNotifiedTrackingStatus(
     id: string,
     status: string | null,
@@ -451,7 +624,7 @@ export class EscrowRepository {
   }
 
   /** Transitions the escrow to COMPLETED and invalidates the cache. */
-  async markCompleted(id: string): Promise<EscrowRecord> {
+  async markCompleted(id: string, actor?: EscrowActor): Promise<EscrowRecord> {
     const existing = await this.findById(id);
     const data: Prisma.EscrowUpdateInput = { state: 'COMPLETED' };
     if (!existing?.completedAt) {
@@ -461,16 +634,22 @@ export class EscrowRepository {
       where: { id },
       data,
     });
+    await this.writeEvent(id, existing?.state ?? null, 'COMPLETED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
 
-  /** Transitions the escrow to REFUNDED and invalidates the cache. */
-  async markRefunded(id: string): Promise<EscrowRecord> {
+  /**
+   * Transitions the escrow to REFUNDED, records `refundedAt` in the same write
+   * (#1402), and invalidates the cache.
+   */
+  async markRefunded(id: string, actor?: EscrowActor): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
-      data: { state: 'REFUNDED' },
+      data: { state: 'REFUNDED', refundedAt: new Date() },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'REFUNDED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -482,7 +661,9 @@ export class EscrowRepository {
   async markDelivered(
     id: string,
     deliveredAt = new Date(),
+    actor?: EscrowActor,
   ): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
       data: {
@@ -491,6 +672,7 @@ export class EscrowRepository {
         deliveryRecordedAt: deliveredAt,
       },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'DELIVERED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -528,16 +710,27 @@ export class EscrowRepository {
    * Transitions the escrow to CANCELLED, records the cancellation timestamp,
    * and invalidates the cache.
    */
-  async markCancelled(id: string): Promise<EscrowRecord> {
-    const result = await this.prisma.escrow.update({
-      where: { id },
+  async markCancelled(
+    id: string,
+    expectedState: string = 'FUNDED',
+  ): Promise<{ changed: boolean; record?: EscrowRecord }> {
+    const result = await this.prisma.escrow.updateMany({
+      where: { id, state: expectedState },
       data: {
         state: 'CANCELLED',
         cancelledAt: new Date(),
       },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'CANCELLED', actor);
     await this.invalidate(id);
-    return toEscrowRecord(result);
+
+    if (result.count === 0) {
+      const current = await this.findById(id);
+      return { changed: false, record: current };
+    }
+
+    const updated = await this.findById(id);
+    return { changed: true, record: updated };
   }
 
   /**
@@ -720,14 +913,25 @@ export class EscrowRepository {
   }
 
   /**
-   * Finalises an auto-release by transitioning to RELEASED and recording
-   * the on-chain transaction hash, then invalidates the cache.
+   * Finalises an auto-release by transitioning to RELEASED, recording the
+   * on-chain transaction hash and `releasedAt` in the same write (#1402), then
+   * invalidates the cache.
    */
-  async markAutoReleased(id: string, txHash: string): Promise<EscrowRecord> {
+  async markAutoReleased(
+    id: string,
+    txHash: string,
+    actor?: EscrowActor,
+  ): Promise<EscrowRecord> {
+    const existing = await this.findById(id);
     const result = await this.prisma.escrow.update({
       where: { id },
-      data: { state: 'RELEASED', autoReleaseTxHash: txHash },
+      data: {
+        state: 'RELEASED',
+        autoReleaseTxHash: txHash,
+        releasedAt: new Date(),
+      },
     });
+    await this.writeEvent(id, existing?.state ?? null, 'RELEASED', actor);
     await this.invalidate(id);
     return toEscrowRecord(result);
   }
@@ -785,7 +989,38 @@ export class EscrowRepository {
       occurredAt: e.createdAt,
       fromState: e.fromState,
       toState: e.toState,
+      actorType: e.actorType,
+      actorAddress: e.actorAddress,
     }));
+  }
+
+  /**
+   * Issue #1418 — Searches escrows by id, tracking id or item ref.
+   * Returns up to 10 matches. % and _ are matched literally.
+   *
+   * @param query Search term (3 to 100 characters)
+   * @returns Up to 10 matching escrows with id, itemRef and itemName
+   */
+  async searchEscrows(
+    query: string,
+  ): Promise<Array<{ id: string; itemRef: string; itemName: string }>> {
+    const escaped = query.replace(/[%_]/g, '\\$&');
+    const results = await this.prisma.escrow.findMany({
+      where: {
+        OR: [
+          { id: { contains: query, mode: 'insensitive' } },
+          { trackingId: { contains: escaped, mode: 'insensitive' } },
+          { itemRef: { contains: escaped, mode: 'insensitive' } },
+        ],
+      },
+      select: {
+        id: true,
+        itemRef: true,
+        itemName: true,
+      },
+      take: 10,
+    });
+    return results;
   }
 
   // ── Issue #28 ─────────────────────────────────────────────────────────────
@@ -841,5 +1076,52 @@ export class EscrowRepository {
 
     const disputeRate = total > 0 ? (disputed / total) * 100 : 0;
     return { completedEscrows: completed, disputeRate };
+  }
+
+  /**
+   * Median hours from funding to shipment for the vendor's shipments in the
+   * last `windowDays` days, computed in SQL (#1427).
+   *
+   * A shipment is measurable when it has both `fundedAt` and `shippedAt`. The
+   * window is applied to `shippedAt`. Returns null when there are fewer than
+   * `minShipments` measurable shipments, so one fast shipment cannot be
+   * presented as the vendor's typical speed.
+   */
+  async getMedianShipHours(
+    vendorAddress: string,
+    now: Date = new Date(),
+    windowDays: number = 90,
+    minShipments: number = 5,
+  ): Promise<number | null> {
+    const since = new Date(now.getTime() - windowDays * 86_400_000);
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        shipmentCount: number | bigint;
+        medianHours: number | string | null;
+      }>
+    >`
+      SELECT
+        COUNT(*) AS "shipmentCount",
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY s."hours") AS "medianHours"
+      FROM (
+        SELECT (EXTRACT(EPOCH FROM ("shippedAt" - "fundedAt")) / 3600.0)::float8 AS "hours"
+        FROM "Escrow"
+        WHERE "vendorAddress" = ${vendorAddress}
+          AND "fundedAt" IS NOT NULL
+          AND "shippedAt" IS NOT NULL
+          AND "shippedAt" >= "fundedAt"
+          AND "shippedAt" >= ${since}
+      ) s
+    `;
+
+    const row = rows[0];
+    if (
+      !row ||
+      Number(row.shipmentCount) < minShipments ||
+      row.medianHours === null
+    ) {
+      return null;
+    }
+    return Number(row.medianHours);
   }
 }

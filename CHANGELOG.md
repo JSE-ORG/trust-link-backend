@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `GET /vendor/analytics` stats include `topItems`: up to 10 best-selling items by completed escrow count, each with its `itemRef`, latest item name, completed count and volume per currency. Only `COMPLETED` and `RELEASED` escrows count.
+- `GET /vendors/:address` includes `medianShipHours`, the median hours from escrow funding to shipment over the last 90 days. It is `null` with fewer than 5 shipments in that window.
+- Vendors can set a unique public `handle` (3 to 30 lowercase letters, digits or hyphens) with `PATCH /vendor/profile`. A handle can be changed at most once every 30 days. `GET /vendors/:addressOrHandle` accepts either a Stellar address or a handle. Reserved names return 400 and handles held by another vendor return 409.
+- `POST /admin/workers/:name/run` starts one cycle of the `auto-release` or `tracking-poll` worker now and returns 202. It returns 409 if that worker is already running, and each run is written to the audit log.
 - Additional escrow and dispute lifecycle states for creation, cancellation, review, resolution, and abandonment.
 - Production Docker Compose profile with service health checks, restart policies, resource limits, and log rotation.
 - Optional `SEP10_SIGNING_SECRET` configuration for a dedicated, stable SEP-10 web-auth signing key.
@@ -25,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Buyer escrow listing (`GET /buyer/escrows`) and buyer CSV export (`GET /buyer/escrows/export`).
 - Escrow list filters (`vendorAddress`, multi-state comma-separated filtering) and CSV export across vendor, buyer, and admin escrow endpoints.
 - Dedicated admin escrow routes (`GET /admin/escrows`, `GET /admin/escrows/:id`, and `GET /admin/escrows/export`) with UUID parameter validation, search, and sorting.
+- Admin escrow timeline route (`GET /admin/escrows/:id/timeline`) returning state events, notifications (type, channel, status), dispute opened/resolved markers, and audit log entries ordered oldest first without buyer contact details.
 - Admin vendor detail route (`GET /admin/vendors/:address`) with profile, notification preferences, and escrow counts.
 - Admin vendor CSV export (`GET /admin/vendors/export`) using the vendor list filters and spreadsheet-safe cell escaping.
 - Admin DLQ CSV export (`GET /admin/dlq/export`) with list filters and an audit-log entry for each export.
@@ -35,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vendor analytics chart interval parameter supporting day, week (Monday start), and month bucketing with zero-transaction gap filling.
 - Average shipping and delivery duration statistics (`averageHoursToShip` and `averageHoursToDeliver`) in vendor analytics stats.
 - Database reset safety guard (`scripts/assert-local-db.cjs`) preventing accidental `npm run db:reset` execution against non-local databases.
+- `PATCH /admin/disputes/:id/review` moves an `OPEN` dispute to `UNDER_REVIEW`, records which admin picked it up, and writes a `DISPUTE_UNDER_REVIEW` audit log entry.
+- Resolving a dispute now records the outcome (`RELEASE` or `REFUND`), an optional admin `note` (up to 2000 characters) and the resolving admin. `GET /escrow/:id/dispute` returns `resolution` and `resolutionNote` to the buyer and vendor; the resolving admin is not exposed to them.
+- `POST /escrow/:id/dispute/response` lets the party that did not open a dispute give their account once, while it is `OPEN` or `UNDER_REVIEW`. The response is returned by `GET /escrow/:id/dispute` and the admin dispute list, and the admin is emailed. Disputes now record who opened them (`openedByRole`).
+- Dispute message threads: `GET`/`POST /escrow/:id/dispute/messages` for the buyer and vendor, and `GET`/`POST /admin/disputes/:id/messages` for admins. Posting closes once the dispute is resolved. Other participants are emailed at most once per thread per 10 minutes.
+- Optional `SENDGRID_TEMPLATE_DISPUTE_RESPONSE` and `SENDGRID_TEMPLATE_DISPUTE_MESSAGE` configuration for the two new dispute emails.
+- `PATCH /escrow/:id/tracking` for vendors and admins to correct shipped tracking details up to three times, with buyer notifications and an audit history; `GET /escrow/:id/receipt` for printable receipts; and escrow response timestamps for auto-release, release and refund lifecycle events.
 
 ### Changed
 

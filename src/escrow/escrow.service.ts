@@ -20,6 +20,8 @@ import { LogisticsProviderRegistry } from '../logistics/logistics-provider.regis
 import { CacheService } from '../cache/cache.service';
 import { ContractService } from '../stellar/contract.service';
 import { EscrowResponseDto } from './dto/escrow-response.dto';
+import { TrackingHistoryResponseDto } from './dto/tracking-history-response.dto';
+import { TrackingEventRepository } from './tracking-event.repository';
 import { CreateEscrowDto } from './dto/create-escrow.dto';
 import { BuyerSummaryDto } from './dto/buyer-summary.dto';
 import { EvidenceUploadResponseDto } from './dto/evidence-upload.dto';
@@ -27,8 +29,11 @@ import { EVIDENCE_FILE_EXTENSIONS } from './dto/evidence-upload-query.dto';
 import { S3PresignService } from '../common/services/s3-presign.service';
 import { EscrowRepository } from './escrow.repository';
 import { UpdateBuyerContactDto } from './dto/update-buyer-contact.dto';
+import { sanitizeText } from '../common/sanitization/sanitize-text.util';
 import { VendorProfileRepository } from '../vendor/vendor-profile.repository';
+import { VendorAccountDetailsRepository } from '../vendor/vendor-account-details.repository';
 import { DisputeRepository } from '../dispute/dispute.repository';
+import { PrismaService } from '../prisma/prisma.service';
 import {
   encryptContact,
   isContactEncryptionConfigured,
@@ -43,6 +48,9 @@ import {
 } from './escrow.types';
 import { ESCROW_EXPORT_MAX_ROWS } from './escrow.constants';
 import { BUYER_ESCROW_CSV_COLUMNS, escrowsToCsv } from './escrow-csv';
+import { computeAutoReleaseAt } from './escrow-auto-release';
+import { buildEscrowReceipt, RECEIPT_STATES } from './escrow-receipt';
+import type { EscrowReceiptDto } from './dto/escrow-receipt.dto';
 import {
   ONE_HOUR_SECONDS,
   SECONDS_PER_DAY,
@@ -121,18 +129,26 @@ export class EscrowService {
     private readonly notificationsService: NotificationsService,
     private readonly s3PresignService: S3PresignService,
     private readonly contractService: ContractService,
+    private readonly prisma: PrismaService,
     @Optional()
     private readonly logisticsRegistry?: LogisticsProviderRegistry,
     @Optional()
     private readonly cacheService?: CacheService,
     @Optional()
-    private readonly vendorProfileRepository?: VendorProfileRepository,
+    private readonly vendorProfileRepo?: VendorProfileRepository,
+    @Optional()
+    private readonly vendorAccountDetailsRepo?: VendorAccountDetailsRepository,
     @Optional()
     private readonly disputeRepository?: DisputeRepository,
     @Optional()
     private readonly configService?: ConfigService,
     @Optional()
     private readonly webhooksService?: WebhooksService,
+    // #1377 — stored carrier checkpoints for the tracking history endpoint.
+    @Optional()
+    private readonly trackingEvents?: TrackingEventRepository,
+    @Optional()
+    private readonly catalogueRepository?: CatalogueRepository,
   ) {}
 
   /**
@@ -182,6 +198,40 @@ export class EscrowService {
         'trustlink.escrow.id': id,
       },
       () => this.getTrackingInternal(id),
+    );
+  }
+
+  /**
+   * #1377 — Returns the carrier checkpoints the tracking poll stored for an
+   * escrow, oldest first. Same access rules as {@link getTracking}: the escrow
+   * must exist and carry a tracking id. Read from the database only, so the
+   * history stays available while the carrier API is slow or down.
+   *
+   * @throws NotFoundException if the escrow does not exist or has no tracking
+   *   id.
+   */
+  async getTrackingHistory(id: string): Promise<TrackingHistoryResponseDto> {
+    return this.traced(
+      'get_tracking_history',
+      { 'trustlink.escrow.id': id },
+      async () => {
+        const escrow = await this.findById(id);
+        if (!escrow.trackingId) {
+          throw new NotFoundException('Tracking information not available');
+        }
+        const events = (await this.trackingEvents?.findHistory(id)) ?? [];
+        return {
+          escrowId: escrow.id,
+          trackingId: escrow.trackingId,
+          carrier: escrow.carrier ?? null,
+          events: events.map((event) => ({
+            status: event.status,
+            location: event.location,
+            description: event.description,
+            occurredAt: event.occurredAt,
+          })),
+        };
+      },
     );
   }
 
@@ -279,7 +329,36 @@ export class EscrowService {
     dto: CreateEscrowDto,
     vendorAddress: string,
   ): Promise<EscrowWithPaymentUrl> {
-    if (dto.amount <= 0) {
+    // Handle catalogue item if provided
+    let itemName = dto.itemName;
+    let amount = dto.amount;
+    let currency = dto.currency;
+
+    if (dto.catalogueItemId) {
+      const catalogueItem = await this.catalogueRepository?.findByIdPublic(
+        dto.catalogueItemId,
+      );
+      if (!catalogueItem) {
+        throw new BadRequestException(`Catalogue item ${dto.catalogueItemId} not found`);
+      }
+      if (catalogueItem.vendorAddress !== vendorAddress) {
+        throw new BadRequestException('Catalogue item does not belong to this vendor');
+      }
+      if (!catalogueItem.active) {
+        throw new BadRequestException('Catalogue item is not active');
+      }
+      itemName = catalogueItem.name;
+      amount = parseFloat(catalogueItem.price.toString());
+      currency = catalogueItem.currency;
+    }
+
+    if (!itemName || !amount || !currency) {
+      throw new BadRequestException(
+        'Either catalogueItemId or itemName, amount, and currency must be provided',
+      );
+    }
+
+    if (amount <= 0) {
       throw new BadRequestException('Amount must be positive');
     }
 
@@ -299,7 +378,25 @@ export class EscrowService {
 
     await this.ensureVendorProfile(vendorAddress);
 
-    const escrow = await this.escrowRepository.create(dto, vendorAddress);
+    // Check if vendor is in away mode
+    const vendorProfile = await this.vendorProfileRepository?.findById(
+      vendorAddress,
+    );
+    if (vendorProfile?.awayUntil && vendorProfile.awayUntil > new Date()) {
+      throw new ConflictException(
+        vendorProfile.awayMessage || 'Vendor is currently away and not accepting new orders',
+      );
+    }
+
+    // Create modified DTO with resolved values
+    const resolvedDto = {
+      ...dto,
+      itemName,
+      amount,
+      currency,
+    };
+
+    const escrow = await this.escrowRepository.create(resolvedDto, vendorAddress);
     return {
       ...escrow,
       paymentUrl: this.buildPaymentUrl(escrow.id),
@@ -469,21 +566,58 @@ export class EscrowService {
    *
    * @throws NotFoundException if the escrow does not exist.
    */
-  async getPublicEscrow(id: string): Promise<EscrowResponseDto> {
+  async getPublicEscrow(id: string, include?: string): Promise<EscrowResponseDto> {
     return this.traced(
       'get_public',
       {
         'trustlink.escrow.id': id,
       },
-      () => this.getPublicEscrowInternal(id),
+      () => this.getPublicEscrowInternal(id, include),
     );
   }
 
   private async getPublicEscrowInternal(
     id: string,
+    include?: string,
   ): Promise<EscrowResponseDto> {
     const escrow = await this.findById(id);
-    return this.toPublicEscrow(escrow);
+    const dto = this.toPublicEscrow(escrow);
+
+    // Handle ?include=vendor
+    if (include?.split(',').includes('vendor')) {
+      const { VendorReviewService } = await import(
+        '../vendor/vendor-review.service'
+      );
+      const reviewService = new VendorReviewService(this.prisma);
+
+      const [stats, accountDetails, { averageRating, reviewCount }] =
+        await Promise.all([
+          this.repository.getVendorPublicStats(escrow.vendorAddress),
+          this.vendorAccountDetailsRepo?.findByVendorAddress(
+            escrow.vendorAddress,
+          ),
+          reviewService.getVendorAverageRating(escrow.vendorAddress),
+        ]);
+
+      const vendor = await this.vendorProfileRepo.findByAddress(
+        escrow.vendorAddress,
+      );
+
+      if (vendor) {
+        dto.vendor = {
+          businessName: vendor.businessName,
+          description: vendor.description,
+          memberSince: vendor.createdAt,
+          completedEscrows: stats.completedEscrows,
+          disputeRate: stats.disputeRate,
+          verified: accountDetails?.verificationStatus === 'VERIFIED',
+          averageRating,
+          reviewCount,
+        };
+      }
+    }
+
+    return dto;
   }
 
   /**
@@ -522,6 +656,60 @@ export class EscrowService {
         isVendor: escrow.vendorAddress === callerAddress,
       },
     };
+  }
+
+  /**
+   * Builds the proof-of-purchase receipt for a settled escrow (#1405).
+   *
+   * Only the buyer, the vendor or an admin may read it. The access check runs
+   * before the state check, so a non-party never learns the escrow's state.
+   *
+   * @throws NotFoundException if the escrow does not exist.
+   * @throws ForbiddenException if the caller is not the buyer, the vendor or an admin.
+   * @throws ConflictException if the escrow is not COMPLETED, RELEASED or REFUNDED.
+   */
+  async getReceipt(
+    escrowId: string,
+    callerAddress: string,
+    isAdmin = false,
+  ): Promise<EscrowReceiptDto> {
+    return this.traced(
+      'get_receipt',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.actor.is_admin': isAdmin,
+      },
+      () => this.getReceiptInternal(escrowId, callerAddress, isAdmin),
+    );
+  }
+
+  private async getReceiptInternal(
+    escrowId: string,
+    callerAddress: string,
+    isAdmin: boolean,
+  ): Promise<EscrowReceiptDto> {
+    const escrow = await this.findById(escrowId);
+
+    if (
+      !isAdmin &&
+      escrow.buyerAddress !== callerAddress &&
+      escrow.vendorAddress !== callerAddress
+    ) {
+      throw new ForbiddenException(
+        'Only the buyer, vendor, or admin can view this receipt',
+      );
+    }
+
+    if (!RECEIPT_STATES.has(escrow.state)) {
+      throw new ConflictException(
+        `No receipt yet: escrow is ${escrow.state}. A receipt is issued once the escrow is COMPLETED, RELEASED or REFUNDED.`,
+      );
+    }
+
+    const vendor = await this.vendorProfileRepository?.findByAddress(
+      escrow.vendorAddress,
+    );
+    return buildEscrowReceipt(escrow, vendor?.businessName ?? '');
   }
 
   /**
@@ -564,6 +752,7 @@ export class EscrowService {
               tags: query.tags,
             },
           ),
+          true,
         ),
     );
   }
@@ -604,6 +793,25 @@ export class EscrowService {
     );
   }
 
+  /** Sets or clears a note visible only to the vendor that owns the escrow. */
+  async updateVendorNote(
+    id: string,
+    vendorAddress: string,
+    vendorNote: string | null,
+  ): Promise<EscrowRecord> {
+    const escrow = await this.findById(id);
+    if (escrow.vendorAddress !== vendorAddress) {
+      throw new ForbiddenException(
+        'Only the escrow vendor can update its note',
+      );
+    }
+    const note =
+      typeof vendorNote === 'string' && vendorNote.trim()
+        ? sanitizeText(vendorNote, 1000) || null
+        : null;
+    return this.escrowRepository.updateVendorNote(id, note);
+  }
+
   /** Returns state counts and currency totals for the authenticated buyer. */
   async getBuyerSummary(buyerAddress: string): Promise<BuyerSummaryDto> {
     const rows = await this.escrowRepository.getBuyerSummary(buyerAddress);
@@ -611,7 +819,8 @@ export class EscrowService {
     const totalsByCurrency: Record<string, number> = {};
     for (const row of rows) {
       countsByState[row.state] = (countsByState[row.state] ?? 0) + row.count;
-      totalsByCurrency[row.currency] = (totalsByCurrency[row.currency] ?? 0) + row.total;
+      totalsByCurrency[row.currency] =
+        (totalsByCurrency[row.currency] ?? 0) + row.total;
     }
     return { countsByState, totalsByCurrency };
   }
@@ -684,6 +893,7 @@ export class EscrowService {
       page: number,
       limit: number,
     ) => Promise<VendorEscrowsResult>,
+    includeVendorNote = false,
   ): Promise<EscrowListPage> {
     const sort = query.sort ?? 'date';
     const order = query.order ?? 'desc';
@@ -693,14 +903,19 @@ export class EscrowService {
     const { data, total } = await fetch(sort, order, page, limit);
 
     return buildPaginatedEnvelope(
-      data.map((escrow) => this.toSummary(escrow)),
+      data.map((escrow) => ({
+        ...this.toSummary(escrow),
+        ...(includeVendorNote
+          ? { vendorNote: escrow.vendorNote ?? null }
+          : {}),
+      })),
       total,
       page,
       limit,
     );
   }
 
-  private toPublicEscrow(escrow: EscrowRecord) {
+  toPublicEscrow(escrow: EscrowRecord): EscrowResponseDto {
     // Explicit allowlist — buyerContactEmail and buyerContactPhone are
     // deliberately excluded so encrypted contact data never reaches the client.
     return {
@@ -715,6 +930,9 @@ export class EscrowService {
       fundedAt: escrow.fundedAt ?? null,
       disputedAt: escrow.disputedAt ?? null,
       completedAt: escrow.completedAt ?? null,
+      releasedAt: escrow.releasedAt ?? null,
+      refundedAt: escrow.refundedAt ?? null,
+      autoReleaseAt: computeAutoReleaseAt(escrow),
       createdAt: escrow.createdAt,
       updatedAt: escrow.updatedAt,
     };
@@ -852,17 +1070,21 @@ export class EscrowService {
       );
     }
 
-    const cancelled = await this.escrowRepository.markCancelled(escrowId);
+    const result = await this.escrowRepository.markCancelled(escrowId, 'FUNDED');
+    if (!result.changed) {
+      const current = result.record!;
+      throw new ConflictException(
+        `Cannot cancel escrow in ${current.state} state. Only FUNDED escrows can be cancelled.`,
+      );
+    }
+
+    const cancelled = result.record!;
     this.notificationsService
       .notifyCancelled(cancelled)
       .catch((err) => this.logger.error('notifyCancelled failed', err));
-    this.webhooksService?.dispatchEscrowEvent(
-      cancelled.vendorAddress,
-      'CANCELLED',
-      cancelled,
-    ).catch((err) =>
-      this.logger.error('dispatchEscrowEvent failed', err),
-    );
+    this.webhooksService
+      ?.dispatchEscrowEvent(cancelled.vendorAddress, 'CANCELLED', cancelled)
+      .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
     return cancelled;
   }
 
@@ -930,17 +1152,20 @@ export class EscrowService {
       this.logger.log(
         `Escrow ${escrowId} has no contractEscrowId; skipping the on-chain cancellation check`,
       );
-      const cancelled = await this.escrowRepository.markCancelled(escrowId);
+      const result = await this.escrowRepository.markCancelled(escrowId, 'CREATED');
+      if (!result.changed) {
+        const current = result.record!;
+        throw new ConflictException(
+          `Cannot cancel escrow in ${current.state} state. Only CREATED (pending) escrows can be cancelled.`,
+        );
+      }
+      const cancelled = result.record!;
       this.notificationsService
         .notifyCancelled(cancelled)
         .catch((err) => this.logger.error('notifyCancelled failed', err));
-      this.webhooksService?.dispatchEscrowEvent(
-        cancelled.vendorAddress,
-        'CANCELLED',
-        cancelled,
-      ).catch((err) =>
-        this.logger.error('dispatchEscrowEvent failed', err),
-      );
+      this.webhooksService
+        ?.dispatchEscrowEvent(cancelled.vendorAddress, 'CANCELLED', cancelled)
+        .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
       return cancelled;
     }
 
@@ -965,17 +1190,21 @@ export class EscrowService {
       );
     }
 
-    const cancelled = await this.escrowRepository.markCancelled(escrowId);
+    const result = await this.escrowRepository.markCancelled(escrowId, 'CREATED');
+    if (!result.changed) {
+      const current = result.record!;
+      throw new ConflictException(
+        `Cannot cancel escrow in ${current.state} state. Only CREATED (pending) escrows can be cancelled.`,
+      );
+    }
+
+    const cancelled = result.record!;
     this.notificationsService
       .notifyCancelled(cancelled)
       .catch((err) => this.logger.error('notifyCancelled failed', err));
-    this.webhooksService?.dispatchEscrowEvent(
-      cancelled.vendorAddress,
-      'CANCELLED',
-      cancelled,
-    ).catch((err) =>
-      this.logger.error('dispatchEscrowEvent failed', err),
-    );
+    this.webhooksService
+      ?.dispatchEscrowEvent(cancelled.vendorAddress, 'CANCELLED', cancelled)
+      .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
     return cancelled;
   }
 
@@ -1005,6 +1234,7 @@ export class EscrowService {
     trackingId: string,
     isAdmin = false,
     carrier?: string,
+    proofUrls?: string[],
   ): Promise<EscrowRecord> {
     return this.traced(
       'handle_shipment',
@@ -1019,6 +1249,7 @@ export class EscrowService {
           trackingId,
           isAdmin,
           carrier,
+          proofUrls,
         ),
     );
   }
@@ -1029,6 +1260,7 @@ export class EscrowService {
     trackingId: string,
     isAdmin = false,
     carrier?: string,
+    proofUrls?: string[],
   ): Promise<EscrowRecord> {
     try {
       if (!trackingId?.trim()) {
@@ -1041,6 +1273,17 @@ export class EscrowService {
         throw new BadRequestException(
           'Tracking ID must be at least 3 characters long',
         );
+      }
+
+      const evidenceBaseUrl = this.configService?.get('EVIDENCE_STORAGE_BASE_URL') ?? 'http://localhost:9000';
+      if (proofUrls && proofUrls.length > 0) {
+        for (const url of proofUrls) {
+          if (!url.startsWith(evidenceBaseUrl)) {
+            throw new BadRequestException(
+              `Proof URL must be from the evidence bucket (${evidenceBaseUrl})`,
+            );
+          }
+        }
       }
 
       const escrow = await this.findById(escrowId);
@@ -1079,12 +1322,21 @@ export class EscrowService {
         this.logisticsRegistry?.detectCarrier(trackingId.trim()) ||
         null;
 
-      const shipped = await this.escrowRepository.markShipped(
+      const result = await this.escrowRepository.markShipped(
         escrow.id,
         trackingId.trim(),
         resolvedCarrier,
+        proofUrls ?? [],
       );
 
+      if (!result.changed) {
+        const current = result.record!;
+        throw new ConflictException(
+          `Cannot ship escrow in ${current.state} state. Escrow must be in FUNDED state.`,
+        );
+      }
+
+      const shipped = result.record!;
       await this.cacheService?.del(`tracking:${trackingId.trim()}`);
 
       this.notificationsService.notifyShipped(shipped).catch((error) => {
@@ -1094,13 +1346,9 @@ export class EscrowService {
         );
       });
 
-      this.webhooksService?.dispatchEscrowEvent(
-        shipped.vendorAddress,
-        'SHIPPED',
-        shipped,
-      ).catch((err) =>
-        this.logger.error('dispatchEscrowEvent failed', err),
-      );
+      this.webhooksService
+        ?.dispatchEscrowEvent(shipped.vendorAddress, 'SHIPPED', shipped)
+        .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
 
       this.logger.log(`Escrow ${escrowId} shipped successfully`);
       return shipped;
@@ -1119,6 +1367,99 @@ export class EscrowService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Corrects tracking details on a shipped escrow, up to three times.
+   * Permission/state checks happen before the repository's atomic limit check.
+   */
+  async correctTrackingNumber(
+    escrowId: string,
+    vendorAddress: string,
+    trackingId: string,
+    isAdmin = false,
+    carrier?: string,
+  ): Promise<EscrowRecord> {
+    return this.traced(
+      'correct_tracking_number',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.vendor.address': vendorAddress,
+      },
+      () =>
+        this.correctTrackingNumberInternal(
+          escrowId,
+          vendorAddress,
+          trackingId,
+          isAdmin,
+          carrier,
+        ),
+    );
+  }
+
+  private async correctTrackingNumberInternal(
+    escrowId: string,
+    vendorAddress: string,
+    trackingId: string,
+    isAdmin: boolean,
+    carrier?: string,
+  ): Promise<EscrowRecord> {
+    const normalizedTrackingId = trackingId?.trim();
+    if (!normalizedTrackingId || normalizedTrackingId.length < 3) {
+      throw new BadRequestException(
+        'Tracking ID must be at least 3 characters long',
+      );
+    }
+
+    const escrow = await this.findById(escrowId);
+    if (!isAdmin && escrow.vendorAddress !== vendorAddress) {
+      throw new ForbiddenException(
+        'Only the escrow vendor or admin can correct tracking details',
+      );
+    }
+    if (escrow.state !== 'SHIPPED') {
+      throw new ConflictException(
+        `Cannot correct tracking details for an escrow in ${escrow.state} state. Escrow must be in SHIPPED state.`,
+      );
+    }
+
+    const resolvedCarrier =
+      carrier?.trim() ||
+      this.logisticsRegistry?.detectCarrier(normalizedTrackingId) ||
+      escrow.carrier ||
+      null;
+    if (
+      escrow.trackingId === normalizedTrackingId &&
+      escrow.carrier === resolvedCarrier
+    ) {
+      return escrow;
+    }
+
+    const corrected = await this.escrowRepository.correctTrackingNumber(
+      escrowId,
+      normalizedTrackingId,
+      resolvedCarrier,
+      {
+        type: isAdmin ? 'ADMIN' : 'VENDOR',
+        address: vendorAddress,
+      },
+    );
+
+    await Promise.all([
+      this.cacheService?.del(`tracking:${escrow.trackingId}`),
+      this.cacheService?.del(`tracking:${normalizedTrackingId}`),
+    ]);
+
+    this.notificationsService
+      .notifyTrackingCorrection(corrected)
+      .catch((error) => {
+        this.logger.error(
+          `Failed to send tracking correction notification for escrow ${corrected.id}`,
+          error,
+        );
+      });
+
+    return corrected;
   }
 
   // ── Issue #28 ─────────────────────────────────────────────────────────────
@@ -1275,12 +1616,14 @@ export class EscrowService {
     const QRCode = await import('qrcode');
 
     if (format === 'svg') {
-      const svg = await QRCode.toString(paymentUrl, { type: 'svg', width: 200 });
+      const svg = await QRCode.toString(paymentUrl, {
+        type: 'svg',
+        width: 200,
+      });
       return Buffer.from(svg, 'utf-8');
     }
 
-    const png = await QRCode.toBuffer(paymentUrl, { type: 'image/png', width: 200 });
-    return png;
+    return QRCode.toBuffer(paymentUrl, { type: 'png', width: 200 });
   }
 
   /**
@@ -1367,13 +1710,9 @@ export class EscrowService {
         this.notificationsService
           .notifyFunded(funded)
           .catch((err) => this.logger.error('notifyFunded failed', err));
-        this.webhooksService?.dispatchEscrowEvent(
-          funded.vendorAddress,
-          'FUNDED',
-          funded,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(funded.vendorAddress, 'FUNDED', funded)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1389,13 +1728,9 @@ export class EscrowService {
         this.notificationsService
           .notifyShipped(shipped)
           .catch((err) => this.logger.error('notifyShipped failed', err));
-        this.webhooksService?.dispatchEscrowEvent(
-          shipped.vendorAddress,
-          'SHIPPED',
-          shipped,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(shipped.vendorAddress, 'SHIPPED', shipped)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1407,13 +1742,9 @@ export class EscrowService {
         this.notificationsService
           .notifyCompleted(completed)
           .catch((err) => this.logger.error('notifyCompleted failed', err));
-        this.webhooksService?.dispatchEscrowEvent(
-          completed.vendorAddress,
-          'COMPLETED',
-          completed,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(completed.vendorAddress, 'COMPLETED', completed)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1422,17 +1753,17 @@ export class EscrowService {
         if (escrow.state === 'CANCELLED' || TERMINAL_STATES.has(escrow.state)) {
           return { skipped: true, reason: 'already_cancelled_or_terminal' };
         }
-        const cancelled = await this.escrowRepository.markCancelled(escrowId);
+        const result = await this.escrowRepository.markCancelled(escrowId, escrow.state);
+        if (!result.changed) {
+          return { skipped: true, reason: 'state_changed_concurrently' };
+        }
+        const cancelled = result.record!;
         this.notificationsService
           .notifyCancelled(cancelled)
           .catch((err) => this.logger.error('notifyCancelled failed', err));
-        this.webhooksService?.dispatchEscrowEvent(
-          cancelled.vendorAddress,
-          'CANCELLED',
-          cancelled,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(cancelled.vendorAddress, 'CANCELLED', cancelled)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1457,13 +1788,9 @@ export class EscrowService {
         this.notificationsService
           .notifyDisputed(disputed)
           .catch((err) => this.logger.error('notifyDisputed failed', err));
-        this.webhooksService?.dispatchEscrowEvent(
-          disputed.vendorAddress,
-          'DISPUTED',
-          disputed,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(disputed.vendorAddress, 'DISPUTED', disputed)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1490,13 +1817,11 @@ export class EscrowService {
             .catch((err) =>
               this.logger.error('notifyRefunded(dispute refund) failed', err),
             );
-          this.webhooksService?.dispatchEscrowEvent(
-            refunded.vendorAddress,
-            'REFUNDED',
-            refunded,
-          ).catch((err) =>
-            this.logger.error('dispatchEscrowEvent failed', err),
-          );
+          this.webhooksService
+            ?.dispatchEscrowEvent(refunded.vendorAddress, 'REFUNDED', refunded)
+            .catch((err) =>
+              this.logger.error('dispatchEscrowEvent failed', err),
+            );
           return { skipped: false };
         }
 
@@ -1506,13 +1831,9 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyCompleted(dispute resolved) failed', err),
           );
-        this.webhooksService?.dispatchEscrowEvent(
-          resolved.vendorAddress,
-          'COMPLETED',
-          resolved,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(resolved.vendorAddress, 'COMPLETED', resolved)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1533,13 +1854,9 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyCompleted(auto-released) failed', err),
           );
-        this.webhooksService?.dispatchEscrowEvent(
-          released.vendorAddress,
-          'COMPLETED',
-          released,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(released.vendorAddress, 'COMPLETED', released)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1547,19 +1864,19 @@ export class EscrowService {
         if (escrow.state === 'CANCELLED' || TERMINAL_STATES.has(escrow.state)) {
           return { skipped: true, reason: 'already_cancelled_or_terminal' };
         }
-        const cancelled = await this.escrowRepository.markCancelled(escrowId);
+        const result = await this.escrowRepository.markCancelled(escrowId, escrow.state);
+        if (!result.changed) {
+          return { skipped: true, reason: 'state_changed_concurrently' };
+        }
+        const cancelled = result.record!;
         this.notificationsService
           .notifyCancelled(cancelled)
           .catch((err) =>
             this.logger.error('notifyCancelled(auto) failed', err),
           );
-        this.webhooksService?.dispatchEscrowEvent(
-          cancelled.vendorAddress,
-          'CANCELLED',
-          cancelled,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(cancelled.vendorAddress, 'CANCELLED', cancelled)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1573,13 +1890,9 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyRefunded(expired) failed', err),
           );
-        this.webhooksService?.dispatchEscrowEvent(
-          refunded.vendorAddress,
-          'REFUNDED',
-          refunded,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(refunded.vendorAddress, 'REFUNDED', refunded)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1593,13 +1906,9 @@ export class EscrowService {
           .catch((err) =>
             this.logger.error('notifyRefunded(refund-approved) failed', err),
           );
-        this.webhooksService?.dispatchEscrowEvent(
-          refunded.vendorAddress,
-          'REFUNDED',
-          refunded,
-        ).catch((err) =>
-          this.logger.error('dispatchEscrowEvent failed', err),
-        );
+        this.webhooksService
+          ?.dispatchEscrowEvent(refunded.vendorAddress, 'REFUNDED', refunded)
+          .catch((err) => this.logger.error('dispatchEscrowEvent failed', err));
         return { skipped: false };
       }
 
@@ -1614,5 +1923,76 @@ export class EscrowService {
         return { skipped: true, reason: 'unknown_event_type' };
       }
     }
+  }
+
+  /**
+   * Duplicates an existing escrow with a new item reference.
+   * Issue #1412.
+   */
+  async duplicateEscrow(
+    sourceEscrowId: string,
+    dto: import('./dto/duplicate-escrow.dto').DuplicateEscrowDto,
+    vendorAddress: string,
+    idempotencyKey: string,
+  ): Promise<EscrowWithPaymentUrl> {
+    return this.traced(
+      'duplicate_escrow',
+      {
+        'trustlink.escrow.source_id': sourceEscrowId,
+        'trustlink.vendor.address': vendorAddress,
+      },
+      async () => {
+        // Find source escrow
+        const sourceEscrow = await this.findById(sourceEscrowId);
+
+        // Verify vendor owns the source escrow
+        if (sourceEscrow.vendorAddress !== vendorAddress) {
+          throw new NotFoundException('Escrow not found');
+        }
+
+        // Create new escrow with copied fields
+        const createDto: CreateEscrowDto = {
+          itemName: sourceEscrow.itemName,
+          itemRef: dto.itemRef,
+          amount: Number(sourceEscrow.amount),
+          currency: sourceEscrow.currency,
+          buyerAddress: dto.buyerAddress || sourceEscrow.buyerAddress,
+          shippingWindow: SECONDS_PER_DAY * 7, // Default 7 days
+          description: '', // Copy description if it exists
+          tags: sourceEscrow.tags || [],
+        };
+
+        // Use the existing create logic with idempotency
+        return this.createIdempotent(idempotencyKey, createDto, vendorAddress);
+      },
+    );
+  }
+
+  /**
+   * Creates a review for a completed escrow.
+   * Issue #1414.
+   */
+  async createReview(
+    escrowId: string,
+    buyerAddress: string,
+    dto: import('./dto/create-review.dto').CreateReviewDto,
+  ) {
+    return this.traced(
+      'create_review',
+      {
+        'trustlink.escrow.id': escrowId,
+        'trustlink.buyer.address': buyerAddress,
+      },
+      async () => {
+        // Import and delegate to vendor review service
+        const { VendorReviewService } = await import(
+          '../vendor/vendor-review.service'
+        );
+        const reviewService = new VendorReviewService(
+          this.escrowRepository.prisma,
+        );
+        return reviewService.createReview(escrowId, buyerAddress, dto);
+      },
+    );
   }
 }

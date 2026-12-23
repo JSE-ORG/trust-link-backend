@@ -9,11 +9,15 @@ import { AnalyticsModule } from '../vendor/analytics/analytics.module';
 import { VendorModule } from '../vendor/vendor.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { ConfigModule } from '../config/config.module';
+import { RedisModule } from '../redis/redis.module';
 import { AutoReleaseWorker } from './auto-release.worker';
 import { TrackingPollWorker } from './tracking-poll.worker';
+import { TrackingHistoryRetentionService } from './tracking-history-retention.service';
+import { WorkerStatusService } from './worker-status.service';
 import { AdminDailySummaryWorker } from './admin-daily-summary.worker';
 import { VendorWeeklySummaryWorker } from './vendor-weekly-summary.worker';
 import { ScheduledJobRunRepository } from './scheduled-job-run.repository';
+
 @Module({
   imports: [
     EscrowModule,
@@ -26,14 +30,17 @@ import { ScheduledJobRunRepository } from './scheduled-job-run.repository';
     VendorModule,
     PrismaModule,
     ConfigModule,
+    RedisModule,
   ],
   providers: [
     AutoReleaseWorker,
     TrackingPollWorker,
+    TrackingHistoryRetentionService,
+    WorkerStatusService,
     AdminDailySummaryWorker,
     VendorWeeklySummaryWorker,
     ScheduledJobRunRepository,
   ],
-  exports: [AutoReleaseWorker, TrackingPollWorker],
+  exports: [AutoReleaseWorker, TrackingPollWorker, WorkerStatusService],
 })
 export class WorkersModule {}
