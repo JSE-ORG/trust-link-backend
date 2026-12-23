@@ -16,6 +16,8 @@ import { CacheModule } from '../cache/cache.module';
 import { CatalogueController } from './catalogue.controller';
 import { CatalogueRepository } from './catalogue.repository';
 import { CatalogueService } from './catalogue.service';
+import { VendorExportController } from './vendor-export.controller';
+import { VendorExportRepository } from './vendor-export.repository';
 
 @Module({
   imports: [
@@ -30,6 +32,7 @@ import { CatalogueService } from './catalogue.service';
     VendorAccountDetailsController,
     PublicVendorController,
     CatalogueController,
+    VendorExportController,
   ],
   providers: [
     VendorProfileService,
@@ -39,6 +42,7 @@ import { CatalogueService } from './catalogue.service';
     NotificationRepository,
     CatalogueService,
     CatalogueRepository,
+    VendorExportRepository,
     JwtGuard,
   ],
   exports: [

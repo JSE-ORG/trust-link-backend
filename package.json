@@ -26,6 +26,7 @@
         "check-licences": "node scripts/check-licences.js",
         "config:check": "ts-node scripts/config-check.ts",
         "openapi:generate": "ts-node scripts/generate-openapi.ts",
+        "client:generate": "ts-node scripts/generate-openapi.ts && ts-node scripts/generate-client.ts",
         "check-test-match": "node scripts/check_test_match.js",
         "check-malware": "node scripts/check_malware.js",
         "db:generate": "prisma generate",

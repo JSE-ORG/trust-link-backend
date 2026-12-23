@@ -227,6 +227,19 @@ export const configValidationSchema = Joi.object({
     'string.email':
       'Config validation error: ADMIN_NOTIFICATION_EMAIL must be a valid email address',
   }),
+  ADMIN_DAILY_SUMMARY_HOUR: Joi.number()
+    .integer()
+    .min(0)
+    .max(23)
+    .optional()
+    .messages({
+      'number.base':
+        'Config validation error: ADMIN_DAILY_SUMMARY_HOUR must be an integer from 0 to 23',
+      'number.min':
+        'Config validation error: ADMIN_DAILY_SUMMARY_HOUR must be between 0 and 23',
+      'number.max':
+        'Config validation error: ADMIN_DAILY_SUMMARY_HOUR must be between 0 and 23',
+    }),
   DISPUTE_ESCALATION_HOURS: Joi.number()
     .integer()
     .positive()
@@ -246,6 +259,34 @@ export const configValidationSchema = Joi.object({
     .messages({
       'string.pattern.base':
         'Config validation error: SUPPORTED_CURRENCIES must be a comma-separated list of 3 to 12 letter or digit codes',
+    }),
+  ESCROW_AMOUNT_LIMITS: Joi.string()
+    .allow('')
+    .optional()
+    .custom((value, helpers) => {
+      if (!value) return value;
+      for (const entry of value.split(',')) {
+        const parts = entry.trim().split(':');
+        if (parts.length !== 3) return helpers.error('string.pattern.base');
+        const [currency, minRaw, maxRaw] = parts;
+        const min = Number(minRaw);
+        const max = Number(maxRaw);
+        if (
+          !currency ||
+          !/^[A-Z0-9]{3,12}$/i.test(currency) ||
+          !Number.isFinite(min) ||
+          !Number.isFinite(max) ||
+          min <= 0 ||
+          max < min
+        ) {
+          return helpers.error('string.pattern.base');
+        }
+      }
+      return value;
+    })
+    .messages({
+      'string.pattern.base':
+        'Config validation error: ESCROW_AMOUNT_LIMITS must use CURRENCY:MIN:MAX entries',
     }),
   NODE_ENV: Joi.string()
     .valid('development', 'production', 'test')
@@ -280,6 +321,9 @@ export const configValidationSchema = Joi.object({
   SENDGRID_TEMPLATE_EXCEPTION: sendGridTemplateId,
   SENDGRID_TEMPLATE_RELEASE_REMINDER: sendGridTemplateId,
   SENDGRID_TEMPLATE_SHIP_REMINDER: sendGridTemplateId,
+  SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY: sendGridTemplateId,
+  SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY: sendGridTemplateId,
+  SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY: Joi.string().optional(),
   SENDGRID_TEMPLATE_DISPUTE_RESPONSE: sendGridTemplateId,
   SENDGRID_TEMPLATE_DISPUTE_MESSAGE: sendGridTemplateId,
   SENDGRID_TEMPLATE_STALLED: sendGridTemplateId,

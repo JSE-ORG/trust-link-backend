@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import Redis from 'ioredis';
+import { EventEmitter } from 'node:events';
 import { ConfigService } from '../config/config.service';
 
 /** Maximum number of entries held by the in-memory fallback cache. */
@@ -28,6 +29,11 @@ export class CacheService implements OnModuleDestroy {
     { value: unknown; expiresAt: number }
   >();
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly pubSub = new EventEmitter();
+  private readonly redisSubscribers = new Map<
+    string,
+    { client: Redis; handler: (channel: string, message: string) => void }
+  >();
 
   constructor(@Optional() configService?: ConfigService) {
     const redisUrl = configService?.get<string>('REDIS_URL');
@@ -185,10 +191,61 @@ export class CacheService implements OnModuleDestroy {
     }
   }
 
+  async publish(channel: string, message: unknown): Promise<void> {
+    const payload =
+      typeof message === 'string' ? message : JSON.stringify(message);
+    if (!this.client) {
+      this.pubSub.emit(channel, payload);
+      return;
+    }
+    try {
+      await this.client.publish(channel, payload);
+    } catch (err: unknown) {
+      this.logger.error(
+        `cache.publish failed for channel ${channel}`,
+        (err as Error).message,
+      );
+    }
+  }
+
+  async subscribe(
+    channel: string,
+    listener: (message: string) => void,
+  ): Promise<() => Promise<void>> {
+    if (!this.client) {
+      this.pubSub.on(channel, listener);
+      return async () => {
+        this.pubSub.off(channel, listener);
+      };
+    }
+    const subscriber = this.client.duplicate();
+    subscriber.on('error', (err: Error) =>
+      this.logger.error('Redis subscriber error', err.message),
+    );
+    await subscriber.subscribe(channel);
+    const handler = (_subscribedChannel: string, message: string): void =>
+      listener(message);
+    subscriber.on('message', handler);
+    const key = `${channel}:${Date.now()}:${Math.random()}`;
+    this.redisSubscribers.set(key, { client: subscriber, handler });
+    return async () => {
+      subscriber.off('message', handler);
+      await subscriber.unsubscribe(channel);
+      await subscriber.quit();
+      this.redisSubscribers.delete(key);
+    };
+  }
+
   /** Closes the Redis client and stops the sweeper timer during Nest shutdown. */
   async onModuleDestroy(): Promise<void> {
     this.stopSweeper();
     this.memory.clear();
+    for (const subscription of this.redisSubscribers.values()) {
+      subscription.client.off('message', subscription.handler);
+      await subscription.client.unsubscribe();
+      await subscription.client.quit();
+    }
+    this.redisSubscribers.clear();
     await this.client?.quit();
   }
 }

@@ -8,7 +8,7 @@ import {
 import * as crypto from 'crypto';
 import { TracingService } from '../tracing/tracing.service';
 import { isValidStellarPublicKey } from '../stellar/key-validation';
-import { EscrowRecord, NotificationType } from '../prisma/prisma.service';
+import { EscrowRecord, NotificationType, PrismaService } from '../prisma/prisma.service';
 import { ConfigService } from '../config/config.service';
 import {
   CreateNotificationInput,
@@ -217,7 +217,7 @@ export class NotificationsService implements OnModuleInit {
     @Optional()
     @Inject(TWILIO_CLIENT)
     private readonly twilio: TwilioClient = noopTwilio,
-    // #839 — Email configuration is now read from config rather than assumed.
+    // #839 �?" Email configuration is now read from config rather than assumed.
     // @Optional so a caller that constructs the service directly (several
     // specs do) still gets the no-op clients and a clear warning instead of a
     // Nest resolution failure.
@@ -229,6 +229,8 @@ export class NotificationsService implements OnModuleInit {
     private readonly tracing?: TracingService,
     @Optional()
     private readonly vendorWebhooks?: VendorWebhookService,
+    @Optional()
+    private readonly prisma?: PrismaService,
     // #1391 — VendorAccountDetails carries the vendor's preferred language.
     // Optional so directly-constructed services (specs) still work. Restored
     // after a merge dropped the parameter while the code using it remained.
@@ -623,6 +625,85 @@ export class NotificationsService implements OnModuleInit {
   /** Notifies the vendor about a shipment exception according to their preferences. */
   notifyShipmentException(escrow: EscrowRecord): Promise<void> {
     return this.dispatchToVendor('EXCEPTION', escrow);
+  }
+
+  async sendEmailFallbackForFailedSms(notification: {
+    escrowId: string;
+    recipientAddress?: string;
+  }): Promise<void> {
+    if (!this.vendorProfiles || !this.prisma) return;
+    const escrow = await this.prisma.escrow.findUnique({
+      where: { id: notification.escrowId },
+    });
+    if (!escrow) return;
+    const profile = await this.vendorProfiles.findByAddress(escrow.vendorAddress);
+    const email = profile?.email?.trim();
+    if (!email) return;
+    const record = {
+      ...escrow,
+      amount: Number(escrow.amount),
+      state: escrow.state as EscrowRecord['state'],
+    } as unknown as EscrowRecord;
+    await this.dispatchEmail('EXCEPTION', record, email, { language: 'en' });
+  }
+
+  async sendAdminDailySummary(
+    to: string,
+    summary: {
+      periodStart: string;
+      periodEnd: string;
+      escrowsCreated: number;
+      escrowsCompleted: number;
+      volumeByCurrency: Array<{ currency: string; total: number; count: number; average: number }>;
+      openDisputes: number;
+      dlqSize: number;
+      failedNotificationsLast24h: number;
+    },
+  ): Promise<void> {
+    const requestId = crypto.randomUUID();
+    const templateId = this.config?.get<string>('SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY') || this.templateIdFor('COMPLETED');
+    const fromEmail = this.config?.get<string>('SENDGRID_FROM_EMAIL');
+    if (!fromEmail || !templateId || this.sendGrid === noopSendGrid) {
+      this.logger.warn('Admin daily summary not sent: email not configured');
+      return;
+    }
+    await this.sendGrid.send({
+      to,
+      from: fromEmail,
+      templateId,
+      dynamicTemplateData: summary as unknown as Record<string, unknown>,
+      headers: { 'X-Request-ID': requestId },
+    });
+  }
+
+  async sendVendorWeeklySummary(
+    to: string,
+    summary: {
+      vendorAddress: string;
+      periodStart: string;
+      periodEnd: string;
+      escrowsCreated: number;
+      completed: number;
+      disputed: number;
+      volumeByCurrency: Array<{ currency: string; total: number; count: number }>;
+      fundedUnshipped: number;
+      openDisputes: number;
+    },
+  ): Promise<void> {
+    const requestId = crypto.randomUUID();
+    const templateId = this.config?.get<string>('SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY') || this.templateIdFor('COMPLETED');
+    const fromEmail = this.config?.get<string>('SENDGRID_FROM_EMAIL');
+    if (!fromEmail || !templateId || this.sendGrid === noopSendGrid) {
+      this.logger.warn('Vendor weekly summary not sent: email not configured');
+      return;
+    }
+    await this.sendGrid.send({
+      to,
+      from: fromEmail,
+      templateId,
+      dynamicTemplateData: summary as unknown as Record<string, unknown>,
+      headers: { 'X-Request-ID': requestId },
+    });
   }
 
   // ── Issue #28 ─────────────────────────────────────────────────────────────
@@ -1077,6 +1158,8 @@ export class NotificationsService implements OnModuleInit {
       return;
     }
 
+    const statusCallback = this.twilioStatusCallbackUrl();
+
     while (attemptCount < MAX_ATTEMPTS) {
       attemptCount++;
       try {
@@ -1089,6 +1172,7 @@ export class NotificationsService implements OnModuleInit {
           ...(this.config?.get('TWILIO_FROM_NUMBER')
             ? { from: this.config.get('TWILIO_FROM_NUMBER') }
             : {}),
+          ...(statusCallback ? { statusCallback } : {}),
         });
         providerMessageId = response.sid ?? null;
         break;
@@ -1161,6 +1245,23 @@ export class NotificationsService implements OnModuleInit {
     }
     const label = PAY_LINK_LABELS[language] ?? 'Pay here:';
     return `${body} ${label} ${options.paymentUrl}`;
+  }
+
+  private twilioStatusCallbackUrl(): string | null {
+    const apiBaseUrl = this.config?.get<string>('API_BASE_URL');
+    if (!apiBaseUrl) return null;
+    try {
+      return new URL('/webhooks/twilio/status', apiBaseUrl).toString();
+    } catch {
+      this.logger.warn('Invalid API_BASE_URL; cannot build Twilio status callback URL');
+      return null;
+    }
+  }
+
+  private smsBody(type: NotificationType, escrow: EscrowRecord, options?: DispatchOptions): string {
+    const base = formatSmsMessage(type, escrow.itemName);
+    if (options?.paymentUrl) return `${base} ${options.paymentUrl}`;
+    return base;
   }
 
   private notificationMessage(

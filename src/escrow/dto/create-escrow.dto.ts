@@ -1,7 +1,5 @@
 import {
   IsNumber,
-  IsPositive,
-  Max,
   IsString,
   MinLength,
   MaxLength,
@@ -11,11 +9,36 @@ import {
   type ValidatorConstraintInterface,
   IsOptional,
   ValidateIf,
+  ValidationArguments,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsStellarAddress } from '../../common/validators/stellar-address.validator';
 import { supportedCurrencies } from '../../config/supported-currencies';
+import {
+  escrowAmountLimit,
+  ESCROW_AMOUNT_MAX,
+} from '../../config/escrow-amount-limits';
+
+@ValidatorConstraint({ name: 'escrowAmountRange', async: false })
+class EscrowAmountRangeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown, args: ValidationArguments): boolean {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+    const object = args.object as { currency?: string };
+    const configured = escrowAmountLimit(object.currency?.toUpperCase());
+    const min = configured?.min ?? 0;
+    const max = configured?.max ?? ESCROW_AMOUNT_MAX;
+    return value > min ? value <= max : false;
+  }
+
+  defaultMessage(args: ValidationArguments): string {
+    const object = args.object as { currency?: string };
+    const configured = escrowAmountLimit(object.currency?.toUpperCase());
+    const min = configured?.min ?? 0;
+    const max = configured?.max ?? ESCROW_AMOUNT_MAX;
+    return `amount must be within the allowed range ${min}-${max}`;
+  }
+}
 
 @ValidatorConstraint({ name: 'supportedCurrency' })
 class SupportedCurrencyConstraint implements ValidatorConstraintInterface {
@@ -47,7 +70,7 @@ export const ESCROW_AMOUNT_DECIMAL_PLACES = 8;
  * Largest whole amount that fits `Decimal(18, 8)`, which leaves 10 digits
  * before the decimal point. Anything at or above 1e10 overflows the column.
  */
-export const ESCROW_AMOUNT_MAX = 9_999_999_999;
+export { ESCROW_AMOUNT_MAX } from '../../config/escrow-amount-limits';
 
 /**
  * Request body for creating a new escrow. The vendor supplies either:
@@ -103,11 +126,8 @@ export class CreateEscrowDto {
   @IsOptional()
   @ValidateIf((o) => !o.catalogueItemId)
   @IsNumber()
-  @IsPositive()
   @MaxDecimalPlaces(ESCROW_AMOUNT_DECIMAL_PLACES)
-  @Max(ESCROW_AMOUNT_MAX, {
-    message: `amount must not exceed ${ESCROW_AMOUNT_MAX}`,
-  })
+  @Validate(EscrowAmountRangeConstraint)
   amount?: number;
 
   @ApiPropertyOptional({

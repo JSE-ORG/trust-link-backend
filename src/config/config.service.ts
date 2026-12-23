@@ -35,6 +35,7 @@ export interface Config {
   PRESIGN_SECRET: string;
   ADMIN_ADDRESS: string;
   ADMIN_NOTIFICATION_EMAIL?: string;
+  ADMIN_DAILY_SUMMARY_HOUR?: number;
   /** Validated threshold for the daily stale-dispute escalation worker. */
   DISPUTE_ESCALATION_HOURS: number;
   AUTO_RELEASE_SOURCE_ADDRESS?: string;
@@ -55,6 +56,11 @@ export interface Config {
   SENDGRID_TEMPLATE_CANCELLED?: string;
   SENDGRID_TEMPLATE_DELAYED?: string;
   SENDGRID_TEMPLATE_EXCEPTION?: string;
+  SENDGRID_TEMPLATE_RELEASE_REMINDER?: string;
+  SENDGRID_TEMPLATE_SHIP_REMINDER?: string;
+  SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY?: string;
+  SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY?: string;
+  SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY?: string;
   /** Admin alert when the other party responds to a dispute (#1394). */
   SENDGRID_TEMPLATE_DISPUTE_RESPONSE?: string;
   /** New message in a dispute thread (#1395). */
@@ -136,6 +142,10 @@ export class ConfigService {
         'ADMIN_NOTIFICATION_EMAIL',
         { infer: true },
       ),
+      ADMIN_DAILY_SUMMARY_HOUR: this.nestConfigService.get(
+        'ADMIN_DAILY_SUMMARY_HOUR',
+        { infer: true },
+      ),
       DISPUTE_ESCALATION_HOURS: this.get('DISPUTE_ESCALATION_HOURS'),
       AUTO_RELEASE_SOURCE_ADDRESS: this.nestConfigService.get(
         'AUTO_RELEASE_SOURCE_ADDRESS',
@@ -184,6 +194,26 @@ export class ConfigService {
       ),
       SENDGRID_TEMPLATE_EXCEPTION: this.nestConfigService.get(
         'SENDGRID_TEMPLATE_EXCEPTION',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_RELEASE_REMINDER: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_RELEASE_REMINDER',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_SHIP_REMINDER: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_SHIP_REMINDER',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY',
+        { infer: true },
+      ),
+      SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY: this.nestConfigService.get(
+        'SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY',
+        { infer: true },
+      ),
+      SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY: this.nestConfigService.get(
+        'SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY',
         { infer: true },
       ),
       SENDGRID_TEMPLATE_DISPUTE_RESPONSE: this.nestConfigService.get(
