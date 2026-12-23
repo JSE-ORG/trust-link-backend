@@ -27,6 +27,29 @@
 
 Trust-Link Backend — NestJS escrow API for Stellar blockchain payments.
 
+## TypeScript API client
+
+The frontend can generate and consume the typed API client from the backend
+OpenAPI document:
+
+```sh
+npm run openapi:generate
+npm run client:generate
+```
+
+Copy or publish `client/` in the frontend project, then use:
+
+```ts
+import { TrustLinkClient } from './client';
+
+const client = new TrustLinkClient({
+  baseUrl: 'http://localhost:3000',
+  getAccessToken: () => localStorage.getItem('accessToken') ?? undefined,
+});
+```
+
+CI checks that `openapi.json` and `client/` are fresh relative to the source.
+
 ## Documentation
 
 | Document | Description |

@@ -16,6 +16,9 @@ import {
   Query,
   Headers,
   UseInterceptors,
+  Sse,
+  Req,
+  Optional,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -26,6 +29,9 @@ import {
   ApiCreatedResponse,
 } from '@nestjs/swagger';
 import type { Response as ExpressResponse } from 'express';
+import type { Request } from 'express';
+import { Observable, Subject } from 'rxjs';
+import { CacheService } from '../cache/cache.service';
 import { isUUID } from 'class-validator';
 import { Throttle } from '@nestjs/throttler';
 import { ETagInterceptor } from '../common/interceptors/etag.interceptor';
@@ -67,10 +73,13 @@ import { renderEscrowReceiptHtml } from './escrow-receipt';
 @ApiTags('Escrow')
 @Controller('escrow')
 export class EscrowController {
+  private readonly streamCounts = new Map<string, number>();
+
   constructor(
     private readonly escrowService: EscrowService,
     private readonly buyerDisputeService: BuyerDisputeService,
     private readonly auditLog: AuditLogService,
+    @Optional() private readonly cacheService?: CacheService,
   ) {}
 
   private async recordAdminEscrowAction(
@@ -251,6 +260,72 @@ export class EscrowController {
     @Query('include') include?: string,
   ): ReturnType<EscrowService['getPublicEscrow']> {
     return this.escrowService.getPublicEscrow(id, include);
+  }
+
+  @Sse(':id/stream')
+  streamEscrow(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: Request,
+  ): Observable<MessageEvent> {
+    const caller = request.ip || request.socket.remoteAddress || 'unknown';
+    const open = this.streamCounts.get(caller) ?? 0;
+    if (open >= 5) {
+      throw new BadRequestException('At most 5 open escrow streams are allowed');
+    }
+    this.streamCounts.set(caller, open + 1);
+
+    const subject = new Subject<MessageEvent>();
+    const channel = `escrow:${id}:events`;
+    let lastState: string | undefined;
+    let unsubscribe: (() => Promise<void>) | undefined;
+
+    const pulse = async (): Promise<void> => {
+      try {
+        const escrow = await this.escrowService.getPublicEscrow(id);
+        const state =
+          typeof escrow === 'object' && escrow && 'state' in escrow
+            ? String(escrow.state)
+            : undefined;
+        if (!state || state === lastState) return;
+        lastState = state;
+        const event = { state, timestamp: new Date().toISOString() };
+        subject.next({ data: JSON.stringify(event) });
+        await this.cacheService?.publish(channel, event);
+        if (['COMPLETED', 'RELEASED', 'REFUNDED', 'CANCELLED'].includes(state)) {
+          subject.complete();
+        }
+      } catch {
+        subject.complete();
+      }
+    };
+
+    if (this.cacheService) {
+      void this.cacheService
+        .subscribe(channel, (message) => {
+          subject.next({ data: message });
+        })
+        .then((fn) => {
+          unsubscribe = fn;
+        });
+    }
+    void pulse();
+    const pollTimer = setInterval(() => void pulse(), 2_000);
+    const heartbeatTimer = setInterval(() => {
+      subject.next({ data: ': heartbeat', type: 'heartbeat' });
+    }, 25_000);
+
+    return new Observable<MessageEvent>((subscriber) => {
+      const subscription = subject.subscribe(subscriber);
+      return () => {
+        subscription.unsubscribe();
+        clearInterval(pollTimer);
+        clearInterval(heartbeatTimer);
+        void unsubscribe?.();
+        const remaining = (this.streamCounts.get(caller) ?? 1) - 1;
+        if (remaining > 0) this.streamCounts.set(caller, remaining);
+        else this.streamCounts.delete(caller);
+      };
+    });
   }
 
   /**
