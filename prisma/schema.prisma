@@ -239,27 +239,32 @@ model Notification {
   providerMessageId String?
   attemptCount      Int                @default(0)
   lastResponseCode  Int?
+  deliveredAt       DateTime?
+  bouncedAt         DateTime?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
   escrow            Escrow             @relation(fields: [escrowId], references: [id], onDelete: Cascade)
 
   @@index([escrowId])
   @@index([status, createdAt])
+  @@index([providerMessageId])
 }
 
 model VendorProfile {
-  address         String    @id
-  businessName    String
-  email           String?
-  phone           String?
-  description     String?
+  address          String    @id
+  businessName     String
+  email            String?
+  phone            String?
+  description      String?
   /// Public handle for shareable profile links, 3 to 30 lowercase letters,
   /// digits or hyphens. Unique when set (#1425).
-  handle          String?   @unique
+  handle           String?   @unique
   /// When `handle` was last set or changed. Drives the 30-day change cooldown.
-  handleChangedAt DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  handleChangedAt  DateTime?
+  emailBouncing    Boolean   @default(false)
+  emailBouncedAt   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   accountDetails    VendorAccountDetails?
   trackingSettings  VendorTrackingSettings?
@@ -323,6 +328,7 @@ model VendorTrackingSettings {
   notifyOnCancellation         Boolean  @default(true)
   notifyOnRelease              Boolean  @default(true)
   notifyOnRefund               Boolean  @default(true)
+  weeklySummary                Boolean  @default(false)
   delayThresholdHours          Int      @default(24)
   deliveryConfirmation         Boolean  @default(true)
   requireSignature             Boolean  @default(false)
@@ -490,6 +496,16 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([occurredAt])
   @@index([action])
+}
+
+model ScheduledJobRun {
+  id        String   @id @default(cuid())
+  jobName   String
+  periodKey String
+  createdAt DateTime @default(now())
+
+  @@unique([jobName, periodKey])
+  @@index([createdAt])
 }
 
 // Issue #1414 - Vendor reviews model

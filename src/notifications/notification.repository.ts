@@ -136,7 +136,7 @@ export class NotificationRepository {
   }
 
   /**
-   * Marks a notification terminally `FAILED` — the retry budget is spent.
+   * Marks a notification terminally `FAILED` �?" the retry budget is spent.
    */
   markFailed(id: string): Promise<Notification> {
     return this.prisma.notification.update({
@@ -144,6 +144,29 @@ export class NotificationRepository {
       data: {
         status: 'FAILED',
       },
+    });
+  }
+
+  async findLatestByProviderMessageId(
+    providerMessageId: string,
+  ): Promise<Notification | null> {
+    return this.prisma.notification.findFirst({
+      where: { providerMessageId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async markDelivered(id: string, deliveredAt = new Date()): Promise<Notification> {
+    return this.prisma.notification.update({
+      where: { id },
+      data: { deliveredAt },
+    });
+  }
+
+  async markBounced(id: string, bouncedAt = new Date()): Promise<Notification> {
+    return this.prisma.notification.update({
+      where: { id },
+      data: { bouncedAt, status: 'FAILED', failedAt: bouncedAt },
     });
   }
 

@@ -227,6 +227,19 @@ export const configValidationSchema = Joi.object({
     'string.email':
       'Config validation error: ADMIN_NOTIFICATION_EMAIL must be a valid email address',
   }),
+  ADMIN_DAILY_SUMMARY_HOUR: Joi.number()
+    .integer()
+    .min(0)
+    .max(23)
+    .optional()
+    .messages({
+      'number.base':
+        'Config validation error: ADMIN_DAILY_SUMMARY_HOUR must be an integer from 0 to 23',
+      'number.min':
+        'Config validation error: ADMIN_DAILY_SUMMARY_HOUR must be between 0 and 23',
+      'number.max':
+        'Config validation error: ADMIN_DAILY_SUMMARY_HOUR must be between 0 and 23',
+    }),
   DISPUTE_ESCALATION_HOURS: Joi.number()
     .integer()
     .positive()
@@ -280,6 +293,9 @@ export const configValidationSchema = Joi.object({
   SENDGRID_TEMPLATE_EXCEPTION: sendGridTemplateId,
   SENDGRID_TEMPLATE_RELEASE_REMINDER: sendGridTemplateId,
   SENDGRID_TEMPLATE_SHIP_REMINDER: sendGridTemplateId,
+  SENDGRID_TEMPLATE_ADMIN_DAILY_SUMMARY: sendGridTemplateId,
+  SENDGRID_TEMPLATE_VENDOR_WEEKLY_SUMMARY: sendGridTemplateId,
+  SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY: Joi.string().optional(),
   SENDGRID_TEMPLATE_DISPUTE_RESPONSE: sendGridTemplateId,
   SENDGRID_TEMPLATE_DISPUTE_MESSAGE: sendGridTemplateId,
   SENDGRID_TEMPLATE_STALLED: sendGridTemplateId,
