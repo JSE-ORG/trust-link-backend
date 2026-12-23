@@ -253,6 +253,7 @@ model VendorProfile {
   email           String?
   phone           String?
   description     String?
+  logoUrl         String?
   /// Public handle for shareable profile links, 3 to 30 lowercase letters,
   /// digits or hyphens. Unique when set (#1425).
   handle          String?   @unique

@@ -8,6 +8,24 @@ export class PublicVendorProfileDto {
   businessName!: string | null;
 
   @ApiPropertyOptional({
+    description: 'Public HTTPS logo URL for the vendor.',
+    nullable: true,
+  })
+  logoUrl!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Public HTTPS website URL.',
+    nullable: true,
+  })
+  websiteUrl!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Public HTTPS social media links.',
+    type: [String],
+  })
+  socialMediaLinks!: string[];
+
+  @ApiPropertyOptional({
     description: 'Public business description.',
     example: 'Wholesale electronics and gadgets.',
   })

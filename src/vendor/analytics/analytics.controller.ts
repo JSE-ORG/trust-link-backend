@@ -8,6 +8,7 @@ import {
   HttpStatus,
   UnauthorizedException,
   Optional,
+  Header,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -27,6 +28,7 @@ import { AnalyticsStatsResponse } from './analytics-stats.dto';
 import { ChartQueryDto } from './chart-query.dto';
 import { AnalyticsStatsQueryDto } from './analytics-stats-query.dto';
 import { VendorAccountDetailsRepository } from '../vendor-account-details.repository';
+import { csvCell } from '../../escrow/escrow-csv';
 
 @ApiTags('Vendor')
 @ApiBearerAuth()
@@ -203,5 +205,76 @@ export class AnalyticsController {
       timezone,
       interval,
     );
+  }
+
+  @ApiOperation({
+    summary: 'Export vendor analytics chart series as CSV',
+  })
+  @ApiResponse({ status: 200, description: 'CSV file.' })
+  @ApiResponse({ status: 400, description: 'Bad request.' })
+  @ApiResponse({ status: 401, description: 'Unauthorized.' })
+  @Throttle({ default: { limit: 20, ttl: THROTTLE_WINDOW_MS } })
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="vendor-analytics.csv"')
+  @Get('export')
+  async exportChart(
+    @Query() query: ChartQueryDto,
+    @CurrentUser() user?: AuthUser,
+    @Query('days') rawDays?: string,
+  ): Promise<string> {
+    if (!user) throw new UnauthorizedException();
+
+    const hasRange = Boolean(query?.from || query?.to);
+    if (hasRange) {
+      if (rawDays !== undefined) {
+        throw new BadRequestException('from/to cannot be combined with days');
+      }
+      if (!query?.from || !query?.to) {
+        throw new BadRequestException('from and to must both be provided');
+      }
+      if (query.from > query.to) {
+        throw new BadRequestException('from must not be after to');
+      }
+    }
+
+    let timezone = query?.timezone;
+    if (!timezone && this.accountDetailsRepo) {
+      const details = await this.accountDetailsRepo.findByVendorAddress(
+        user.address,
+      );
+      timezone = details?.timezone;
+    }
+    timezone ??= 'UTC';
+
+    const chart = await this.analyticsService.getDailyVolumeChart(
+      user.address,
+      query?.days ?? 30,
+      timezone,
+      query?.interval ?? 'day',
+      hasRange ? { from: query!.from!, to: query!.to! } : undefined,
+    );
+    const columns = [
+      'date',
+      'currency',
+      'totalVolume',
+      'transactionCount',
+      'completedCount',
+      'disputedCount',
+      'averageTransactionValue',
+    ];
+    const rows = chart.data.map((row) =>
+      [
+        row.date,
+        'MIXED',
+        row.totalVolume,
+        row.transactionCount,
+        row.completedCount,
+        row.disputedCount,
+        row.averageTransactionValue,
+      ]
+        .map((value) => csvCell(value))
+        .join(','),
+    );
+    return [columns.join(','), ...rows].join('\r\n') + '\r\n';
   }
 }

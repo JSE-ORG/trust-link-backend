@@ -92,6 +92,8 @@ export interface VendorProfileRecord {
   email: string | null;
   phone: string | null;
   description: string | null;
+  /** Public vendor logo URL (#1426). Optional for compatibility with older fixtures. */
+  logoUrl?: string | null;
   /** Public handle (#1425). Optional here so fixtures that predate it still type-check. */
   handle?: string | null;
   /** When the handle was last set or changed (#1425). */

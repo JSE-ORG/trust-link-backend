@@ -18,6 +18,7 @@ import { VendorAccountDetailsRepository } from './vendor-account-details.reposit
 import { PublicVendorProfileDto } from './dto/public-vendor-profile.dto';
 import { CacheService } from '../cache/cache.service';
 import { isValidVendorHandle } from './vendor-profile.constants';
+import { ConfigService } from '@nestjs/config';
 
 const PUBLIC_VENDOR_CACHE_TTL_SECONDS = 60;
 
@@ -30,6 +31,7 @@ export class PublicVendorController {
     @Inject(forwardRef(() => EscrowRepository))
     private readonly escrowRepository: EscrowRepository,
     @Optional() private readonly cache?: CacheService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   @ApiOperation({
@@ -86,6 +88,24 @@ export class PublicVendorController {
     const result = {
       businessName: vendor.businessName,
       description: vendor.description,
+      logoUrl:
+        vendor.logoUrl?.startsWith('https://') &&
+        (!this.configService ||
+          vendor.logoUrl.startsWith(
+            String(
+              this.configService.get('EVIDENCE_STORAGE_BASE_URL') ??
+                'http://localhost:9000',
+            ),
+          ))
+          ? vendor.logoUrl
+          : null,
+      websiteUrl:
+        accountDetails?.websiteUrl?.startsWith('https://') === true
+          ? accountDetails.websiteUrl
+          : null,
+      socialMediaLinks: (accountDetails?.socialMediaLinks ?? []).filter((url) =>
+        url.startsWith('https://'),
+      ),
       memberSince: vendor.createdAt,
       completedEscrows: stats.completedEscrows,
       disputeRate: stats.disputeRate,

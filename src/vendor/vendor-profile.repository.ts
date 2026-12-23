@@ -71,6 +71,7 @@ export class VendorProfileRepository {
         email: dto.email ?? null,
         phone: dto.phone ?? null,
         description: dto.description ?? null,
+        logoUrl: dto.logoUrl ?? null,
       },
     });
   }
@@ -98,12 +99,14 @@ export class VendorProfileRepository {
         email: dto.email ?? null,
         phone: dto.phone ?? null,
         description: dto.description ?? null,
+        logoUrl: dto.logoUrl ?? null,
       },
       update: {
         businessName: dto.businessName,
         email: dto.email ?? null,
         phone: dto.phone ?? null,
         description: dto.description ?? null,
+        logoUrl: dto.logoUrl ?? null,
       },
     });
   }

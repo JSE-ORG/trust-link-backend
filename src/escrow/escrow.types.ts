@@ -112,6 +112,7 @@ export interface EscrowListQuery extends EscrowListFilter {
   order?: 'asc' | 'desc';
   page?: number;
   limit?: number;
+  cursor?: string;
 }
 
 /** One page of escrow summaries plus the unpaginated total. */
@@ -122,4 +123,5 @@ export interface EscrowListPage {
   limit: number;
   totalPages: number;
   hasNextPage: boolean;
+  nextCursor?: string;
 }

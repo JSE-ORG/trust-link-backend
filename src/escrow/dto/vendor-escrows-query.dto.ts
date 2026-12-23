@@ -216,4 +216,12 @@ export class VendorEscrowsQueryDto {
   @Min(1)
   @Max(100)
   limit?: number = 20;
+
+  @ApiPropertyOptional({
+    description: 'Opaque cursor for keyset pagination. Cannot be combined with page.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  cursor?: string;
 }
