@@ -1,4 +1,11 @@
-import { Controller, Get, Header, Query, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Header,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -66,7 +73,11 @@ export class BuyerEscrowController {
   async getEscrows(
     @Query() query: VendorEscrowsQueryDto,
     @CurrentUser() user: AuthUser,
+    @Query('page') rawPage?: string,
   ): ReturnType<EscrowService['findBuyerEscrows']> {
+    if (query.cursor && rawPage !== undefined) {
+      throw new BadRequestException('cursor and page cannot be combined');
+    }
     return this.escrowService.findBuyerEscrows(user.address, query);
   }
 

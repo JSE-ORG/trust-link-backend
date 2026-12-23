@@ -12,7 +12,10 @@ import {
   Logger,
   Optional,
 } from '@nestjs/common';
-import { buildPaginatedEnvelope } from '../common/pagination/pagination.helper';
+import {
+  buildPaginatedEnvelope,
+  decodeEscrowCursor,
+} from '../common/pagination/pagination.helper';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ConfigService } from '../config/config.service';
 import type { EscrowRecord } from '../prisma/prisma.service';
@@ -727,6 +730,13 @@ export class EscrowService {
     vendorAddress: string,
     query: EscrowListQuery,
   ): Promise<EscrowListPage> {
+    if (query.cursor) {
+      try {
+        decodeEscrowCursor(query.cursor);
+      } catch {
+        throw new BadRequestException('Invalid cursor');
+      }
+    }
     return this.traced(
       'find_vendor',
       {
@@ -766,6 +776,13 @@ export class EscrowService {
     buyerAddress: string,
     query: EscrowListQuery,
   ): Promise<EscrowListPage> {
+    if (query.cursor) {
+      try {
+        decodeEscrowCursor(query.cursor);
+      } catch {
+        throw new BadRequestException('Invalid cursor');
+      }
+    }
     return this.traced(
       'find_buyer',
       { 'trustlink.buyer.address': buyerAddress },
@@ -833,7 +850,7 @@ export class EscrowService {
     vendorAddress: string,
     query: EscrowListQuery,
   ): Promise<string> {
-    const { data } = await this.escrowRepository.findEscrows(
+    const { data, total } = await this.escrowRepository.findEscrows(
       {
         state: query.state,
         from: query.from,
@@ -851,7 +868,10 @@ export class EscrowService {
       1,
       ESCROW_EXPORT_MAX_ROWS,
     );
-    return escrowsToCsv(data);
+    const csv = escrowsToCsv(data);
+    return total > ESCROW_EXPORT_MAX_ROWS
+      ? `${csv}# Export truncated at ${ESCROW_EXPORT_MAX_ROWS} rows\r\n`
+      : csv;
   }
 
   /**
@@ -864,7 +884,7 @@ export class EscrowService {
     buyerAddress: string,
     query: EscrowListQuery,
   ): Promise<string> {
-    const { data } = await this.escrowRepository.findEscrows(
+    const { data, total } = await this.escrowRepository.findEscrows(
       {
         state: query.state,
         from: query.from,
@@ -882,7 +902,10 @@ export class EscrowService {
       1,
       ESCROW_EXPORT_MAX_ROWS,
     );
-    return escrowsToCsv(data, BUYER_ESCROW_CSV_COLUMNS);
+    const csv = escrowsToCsv(data, BUYER_ESCROW_CSV_COLUMNS);
+    return total > ESCROW_EXPORT_MAX_ROWS
+      ? `${csv}# Export truncated at ${ESCROW_EXPORT_MAX_ROWS} rows\r\n`
+      : csv;
   }
 
   private async findEscrowPage(

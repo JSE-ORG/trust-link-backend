@@ -7,6 +7,7 @@ import {
   MinLength,
   NotEquals,
   IsISO8601,
+  IsUrl,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -65,6 +66,14 @@ export class CreateVendorProfileDto {
   })
   @MaxLength(500, { message: 'Description must not exceed 500 characters' })
   description?: string;
+
+  @ApiPropertyOptional({
+    description: 'HTTPS URL of the vendor logo from the evidence upload bucket.',
+    example: 'https://storage.trustlink.io/evidence/vendor/logo.png',
+  })
+  @IsOptional()
+  @IsUrl({ protocols: ['https'], require_protocol: true })
+  logoUrl?: string;
 
   @ApiPropertyOptional({
     description:
