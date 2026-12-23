@@ -1,4 +1,4 @@
-﻿import { Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { NotificationsService } from '../notifications/notifications.service';
 
 describe('NotificationsService summaries/webhooks helpers', () => {

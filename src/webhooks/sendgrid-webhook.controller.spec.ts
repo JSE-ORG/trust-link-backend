@@ -1,4 +1,4 @@
-﻿import { Test } from '@nestjs/testing';
+import { Test } from '@nestjs/testing';
 import { SendGridWebhookController } from './sendgrid-webhook.controller';
 import { ConfigService } from '../config/config.service';
 import { NotificationRepository } from '../notifications/notification.repository';

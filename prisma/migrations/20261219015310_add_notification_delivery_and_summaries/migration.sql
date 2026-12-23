@@ -1,4 +1,4 @@
-﻿-- Add delivery/bounce tracking to notifications and vendor email bounce flag
+-- Add delivery/bounce tracking to notifications and vendor email bounce flag
 ALTER TABLE "Notification"
 ADD COLUMN "deliveredAt" TIMESTAMP(3),
 ADD COLUMN "bouncedAt" TIMESTAMP(3);
